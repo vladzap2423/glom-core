@@ -53,12 +53,17 @@ func (cappedMediaTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	if err != nil {
 		return nil, err
 	}
-	if req.Context().Value(downloadLimitKey{}) == true {
-		if resp.ContentLength > mediaLimit+1024 {
+	limit, ok := req.Context().Value(downloadLimitKey{}).(int64)
+	if ok || req.Method == http.MethodPost {
+		if !ok {
+			// Bound the JSON acknowledgement parsed by whatsmeow.
+			limit = 1 << 20
+		}
+		if resp.ContentLength > limit+1024 {
 			resp.Body.Close()
 			return nil, tooLarge
 		}
-		resp.Body = &cappedBody{ReadCloser: resp.Body, left: mediaLimit + 1024}
+		resp.Body = &cappedBody{ReadCloser: resp.Body, left: limit + 1024}
 	}
 	return resp, nil
 }
@@ -68,6 +73,14 @@ func binary(bytes []byte) map[string]string {
 }
 
 func (c *Client) download(ctx context.Context, jid types.JID, input map[string]any) (any, error) {
+	return c.fetchMedia(ctx, jid, input, nil)
+}
+
+func (c *Client) fetchMedia(ctx context.Context, jid types.JID, input map[string]any, dst core.StreamFile) (any, error) {
+	limit := int64(mediaLimit)
+	if dst != nil {
+		limit = core.StreamLimit
+	}
 	if index := input["index"]; index != nil {
 		if _, err := decimal(index, 0, 0); err != nil {
 			return nil, invalid
@@ -83,10 +96,10 @@ func (c *Client) download(ctx context.Context, jid types.JID, input map[string]a
 		return nil, err
 	}
 	media := attachment(message)
-	if media.part == nil {
+	if media.part == nil || message.GetImageMessage().GetViewOnce() || message.GetVideoMessage().GetViewOnce() || message.GetAudioMessage().GetViewOnce() {
 		return nil, errors.New("NOT_FOUND")
 	}
-	if media.part.GetFileLength() > mediaLimit {
+	if media.part.GetFileLength() > uint64(limit) {
 		return nil, tooLarge
 	}
 	expiration := uint32(0)
@@ -117,13 +130,34 @@ func (c *Client) download(ctx context.Context, jid types.JID, input map[string]a
 	c.stateMu.Unlock()
 	c.messageMu.Unlock()
 	if hit {
+		if dst != nil {
+			if media.part.GetFileLength() > 0 && media.part.GetFileLength() != uint64(len(cached)) {
+				return nil, core.ErrInvalidMedia
+			}
+			return nil, writeCached(ctx, dst, cached)
+		}
 		return binary(cached), nil
 	}
-	if c.restored || !c.wa.IsLoggedIn() {
+	if c.restored || c.wa == nil || !c.wa.IsLoggedIn() || (dst != nil && (!c.wa.IsConnected() || own.IsEmpty())) {
 		return nil, errors.New("NOT_AUTHORIZED")
 	}
-	ctx = context.WithValue(ctx, downloadLimitKey{}, true)
-	data, err := c.wa.Download(ctx, media.part)
+	ctx = context.WithValue(ctx, downloadLimitKey{}, limit)
+	var data []byte
+	if dst != nil {
+		wa := c.wa
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(c.ctx, cancel)
+		defer stop()
+		c.mu.Unlock()
+		err = downloadFile(ctx, wa, media.part, dst)
+		c.mu.Lock()
+		if c.closed || c.ctx.Err() != nil || wa != c.wa {
+			return nil, core.ErrClosed
+		}
+	} else {
+		data, err = c.wa.Download(ctx, media.part)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +174,9 @@ func (c *Client) download(ctx context.Context, jid types.JID, input map[string]a
 	defer c.stateMu.Unlock()
 	if c.own != own || own.IsEmpty() {
 		return nil, errors.New("NOT_AUTHORIZED")
+	}
+	if dst != nil {
+		return nil, ctx.Err()
 	}
 	if expiration == 0 {
 		c.media.Write(data, identity...)
@@ -194,7 +231,7 @@ func (c *Client) avatar(ctx context.Context, jid types.JID) (any, error) {
 		return nil, tooLarge
 	}
 	if !strings.HasPrefix(http.DetectContentType(data), "image/") {
-		return nil, errors.New("INVALID_MEDIA")
+		return nil, core.ErrInvalidMedia
 	}
 	return binary(data), nil
 }
@@ -211,14 +248,21 @@ func mediaSeconds(value any) (uint32, error) {
 }
 
 func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any) (any, error) {
-	name, encoded, kind := str(input["name"]), str(input["base64"]), str(input["kind"])
+	data, err := core.DecodeUpload(str(input["base64"]))
+	if err != nil {
+		return nil, err
+	}
+	return c.sendMedia(ctx, jid, input, data, func(media whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+		return c.wa.Upload(ctx, data, media)
+	}, data)
+}
+
+func (c *Client) sendMedia(ctx context.Context, jid types.JID, input map[string]any, header []byte,
+	upload func(whatsmeow.MediaType) (whatsmeow.UploadResponse, error), cacheData []byte) (any, error) {
+	name, kind := str(input["name"]), str(input["kind"])
 	if name == "" || len(name) > 240 || name != strings.TrimSpace(name) || strings.HasPrefix(name, ".") ||
 		strings.HasSuffix(name, ".") || strings.ContainsAny(name, `/\:<>"|?*`) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return nil, invalid
-	}
-	data, err := core.DecodeUpload(encoded)
-	if err != nil {
-		return nil, err
 	}
 	caption := str(input["caption"])
 	if len(utf16.Encode([]rune(caption))) > 1024 {
@@ -231,27 +275,27 @@ func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any
 	if kind == "" {
 		kind = "document"
 	}
-	detected := http.DetectContentType(data)
+	detected := http.DetectContentType(header)
 	var media whatsmeow.MediaType
 	switch kind {
 	case "photo":
 		if detected != "image/jpeg" && detected != "image/png" {
-			return nil, errors.New("INVALID_MEDIA")
+			return nil, core.ErrInvalidMedia
 		}
 		media = whatsmeow.MediaImage
 	case "video", "animation":
 		if detected != "video/mp4" {
-			return nil, errors.New("INVALID_MEDIA")
+			return nil, core.ErrInvalidMedia
 		}
 		media = whatsmeow.MediaVideo
 	case "audio":
 		if !strings.HasPrefix(detected, "audio/") && detected != "application/ogg" {
-			return nil, errors.New("INVALID_MEDIA")
+			return nil, core.ErrInvalidMedia
 		}
 		media = whatsmeow.MediaAudio
 	case "voice":
-		if duration == 0 || !core.OggOpusHeader(data) {
-			return nil, errors.New("INVALID_MEDIA")
+		if duration == 0 || !core.OggOpusHeader(header) {
+			return nil, core.ErrInvalidMedia
 		}
 		detected, media = "audio/ogg; codecs=opus", whatsmeow.MediaAudio
 	case "document":
@@ -263,7 +307,8 @@ func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.wa.Upload(ctx, data, media)
+	owner := c.ownJID()
+	result, err := upload(media)
 	if err != nil {
 		return nil, err
 	}
@@ -281,19 +326,29 @@ func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any
 	case whatsmeow.MediaAudio:
 		message.AudioMessage = &waE2E.AudioMessage{URL: url, DirectPath: path, Mimetype: mime, FileLength: length,
 			MediaKey: key, FileSHA256: hash, FileEncSHA256: encryptedHash, ContextInfo: reply,
-			Seconds: proto.Uint32(duration), PTT: proto.Bool(kind == "voice")}
+			Seconds: proto.Uint32(duration), PTT: proto.Bool(kind == "voice"), StreamingSidecar: result.StreamingSidecar}
 	case whatsmeow.MediaDocument:
 		message.DocumentMessage = &waE2E.DocumentMessage{URL: url, DirectPath: path, Mimetype: mime, FileLength: length,
 			MediaKey: key, FileSHA256: hash, FileEncSHA256: encryptedHash, FileName: proto.String(name),
 			Caption: proto.String(caption), ContextInfo: reply}
 	}
-	owner := c.ownJID()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if owner.IsEmpty() || owner != c.ownJID() || !c.wa.IsConnected() || !c.wa.IsLoggedIn() {
+		return nil, errors.New("NOT_AUTHORIZED")
+	}
+	if reply != nil {
+		if current, err := c.reply(jid, input); err != nil || !proto.Equal(reply, current) {
+			return nil, errors.New("NOT_FOUND")
+		}
+	}
 	resultSent, err := c.recordSent(ctx, jid, message)
 	if err != nil {
 		return nil, err
 	}
 	if sent, ok := resultSent.(map[string]any); ok {
-		c.cacheSentMedia(jid, str(sent["id"]), owner, message, data)
+		c.cacheSentMedia(jid, str(sent["id"]), owner, message, cacheData)
 	}
 	return resultSent, nil
 }

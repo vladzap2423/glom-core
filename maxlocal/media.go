@@ -2,6 +2,7 @@ package maxlocal
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -96,41 +97,74 @@ func assetURL(value string) (*url.URL, error) {
 	return nil, errors.New("Untrusted MAX media URL")
 }
 
-var httpClient = &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var httpClient = &http.Client{Timeout: 45 * time.Second, CheckRedirect: rejectRedirect}
+var streamHTTP = &http.Client{Timeout: 10 * time.Minute, CheckRedirect: rejectRedirect}
 
-func (c *Client) httpAsset(method, value string, body io.Reader, headers map[string]string, limit int64) ([]byte, error) {
+func rejectRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func (c *Client) assetClient(fallback *http.Client) *http.Client {
+	if c.mediaHTTP != nil {
+		return c.mediaHTTP
+	}
+	return fallback
+}
+
+func transferAsset(ctx context.Context, client *http.Client, method, value string, body io.Reader, size int64, headers map[string]string, dst io.Writer, limit int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	u, err := assetURL(value)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	req, err := http.NewRequestWithContext(c.ctx, method, u.String(), body)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
-		return nil, errors.New("Invalid MAX media request")
+		return errors.New("Invalid MAX media request")
 	}
+	req.ContentLength = size
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := c.mediaHTTP
-	if client == nil {
-		client = httpClient
-	}
 	response, err := client.Do(req)
 	if err != nil {
-		return nil, errors.New("MAX media unavailable")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("MAX media unavailable")
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || response.ContentLength > limit {
-		return nil, errors.New("MAX media unavailable")
+	if response.StatusCode != http.StatusOK {
+		return errors.New("MAX media unavailable")
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || int64(len(data)) > limit {
-		return nil, errors.New("MAX media size limit")
+	if response.ContentLength > limit {
+		return core.ErrMediaTooLarge
 	}
-	return data, nil
+	n, err := io.Copy(dst, io.LimitReader(response.Body, limit))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || (response.ContentLength > 0 && response.ContentLength != n) {
+		return errors.New("Incomplete MAX media transfer")
+	}
+	if n == limit {
+		if extra, err := io.CopyN(io.Discard, response.Body, 1); extra != 0 || err != io.EOF {
+			return core.ErrMediaTooLarge
+		}
+	}
+	if n == 0 && method == http.MethodGet {
+		return core.ErrInvalidMedia
+	}
+	return nil
+}
+
+func (c *Client) httpAsset(raw string) ([]byte, error) {
+	var data bytes.Buffer
+	err := transferAsset(c.ctx, c.assetClient(httpClient), http.MethodGet, raw, nil, 0, nil, &data, mediaLimit)
+	return data.Bytes(), err
 }
 
 func (c *Client) assetResult(raw string) (fields, error) {
-	data, err := c.httpAsset(http.MethodGet, raw, nil, nil, mediaLimit)
+	data, err := c.httpAsset(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -172,61 +206,82 @@ func (c *Client) avatarSource(value fields) string {
 	return text(value["baseIconUrl"])
 }
 
-func (c *Client) download(chat int64, input fields) (fields, error) {
+type mediaReference struct {
+	chat, mid, index int64
+	ref              fields
+	descriptor       []byte
+}
+
+func (c *Client) reference(chat int64, input fields) (mediaReference, error) {
 	mid, err := c.message(chat, input["id"])
 	if err != nil {
-		return nil, err
+		return mediaReference{}, err
 	}
-	index := int64(0)
+	var index int64
 	if input["index"] != nil {
 		var ok bool
 		index, ok = number(input["index"])
 		if !ok || index < 0 || index >= 20 {
-			return nil, errors.New("Invalid attachment index")
+			return mediaReference{}, errors.New("Invalid attachment index")
 		}
 	}
 	m, err := c.history.Get(identifier(chat), identifier(mid))
 	if err != nil {
+		return mediaReference{}, err
+	}
+	ref := attachmentRef(m, index)
+	if ref == nil {
+		return mediaReference{}, errors.New("MAX attachment not found")
+	}
+	descriptor, err := json.Marshal(ref)
+	return mediaReference{chat, mid, index, ref, descriptor}, err
+}
+
+func (c *Client) checkReference(r mediaReference) error {
+	c.drainEvents()
+	current, err := c.history.Get(identifier(r.chat), identifier(r.mid))
+	if err != nil {
+		return err
+	}
+	ref := attachmentRef(current, r.index)
+	if ref == nil {
+		return errors.New("MAX attachment not found")
+	}
+	if descriptor, err := json.Marshal(ref); err != nil || !bytes.Equal(descriptor, r.descriptor) {
+		return errors.New("MAX attachment changed")
+	}
+	return nil
+}
+
+func (c *Client) download(chat int64, input fields) (fields, error) {
+	r, err := c.reference(chat, input)
+	if err != nil {
 		return nil, err
 	}
-	if ref := attachmentRef(m, index); ref != nil {
-		descriptor, err := json.Marshal(ref)
-		if err != nil {
-			return nil, err
+	identity := []string{identifier(chat), identifier(r.mid), string(r.descriptor)}
+	if c.restored || c.session.Account != "" {
+		if data, ok := c.media.Read(c.restored, identity...); ok {
+			return fields{"base64": base64.StdEncoding.EncodeToString(data)}, nil
 		}
-		identity := []string{identifier(chat), identifier(mid), string(descriptor)}
-		if c.restored || c.session.Account != "" {
-			if data, ok := c.media.Read(c.restored, identity...); ok {
-				return fields{"base64": base64.StdEncoding.EncodeToString(data)}, nil
-			}
-		}
-		if !c.ready || c.w == nil {
-			return nil, errors.New("MAX is offline")
-		}
-		raw, err := c.downloadURL(chat, mid, ref)
-		if err != nil {
-			return nil, err
-		}
-		data, err := c.httpAsset(http.MethodGet, raw, nil, nil, mediaLimit)
-		if err != nil {
-			return nil, err
-		}
-		c.drainEvents()
-		current, err := c.history.Get(identifier(chat), identifier(mid))
-		if err != nil {
-			return nil, err
-		}
-		if currentRef := attachmentRef(current, index); currentRef == nil {
-			return nil, errors.New("MAX attachment not found")
-		} else if currentDescriptor, err := json.Marshal(currentRef); err != nil || !bytes.Equal(descriptor, currentDescriptor) {
-			return nil, errors.New("MAX attachment changed")
-		}
-		if c.session.Account != "" {
-			c.media.Write(data, identity...)
-		}
-		return fields{"base64": base64.StdEncoding.EncodeToString(data)}, nil
 	}
-	return nil, errors.New("MAX attachment not found")
+	if !c.ready || c.w == nil || c.restored {
+		return nil, errors.New("MAX is offline")
+	}
+	raw, err := c.downloadURL(c.ctx, chat, r.mid, r.ref)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.httpAsset(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.checkReference(r); err != nil {
+		return nil, err
+	}
+	if c.session.Account != "" {
+		c.media.Write(data, identity...)
+	}
+	return fields{"base64": base64.StdEncoding.EncodeToString(data)}, nil
 }
 
 func attachmentRef(m fields, index int64) fields {
@@ -239,7 +294,7 @@ func attachmentRef(m fields, index int64) fields {
 	return nil
 }
 
-func (c *Client) downloadURL(chat, mid int64, ref fields) (string, error) {
+func (c *Client) downloadURL(ctx context.Context, chat, mid int64, ref fields) (string, error) {
 	switch text(ref["type"]) {
 	case "PHOTO":
 		return text(ref["baseUrl"]), nil
@@ -254,7 +309,7 @@ func (c *Client) downloadURL(chat, mid int64, ref fields) (string, error) {
 		if !ok || id <= 0 {
 			return "", errors.New("Invalid MAX attachment")
 		}
-		asset, err := c.w.invoke(c.ctx, op, fields{"chatId": chat, "messageId": mid, key: id})
+		asset, err := c.w.invoke(ctx, op, fields{"chatId": chat, "messageId": mid, key: id})
 		if err != nil {
 			return "", err
 		}
@@ -271,10 +326,25 @@ func (c *Client) downloadURL(chat, mid int64, ref fields) (string, error) {
 }
 
 func (c *Client) upload(chat int64, input fields) (fields, error) {
-	kind, name, encoded := text(input["kind"]), text(input["name"]), text(input["base64"])
+	b, err := core.DecodeUpload(text(input["base64"]))
+	if err != nil {
+		return nil, err
+	}
+	return c.uploadMedia(c.ctx, chat, input, bytes.NewReader(b), int64(len(b)))
+}
+
+type uploadSource struct {
+	reader io.ReaderAt
+	size   int64
+	header []byte
+}
+
+func (s uploadSource) body() io.Reader { return io.NewSectionReader(s.reader, 0, s.size) }
+
+func (c *Client) uploadMedia(ctx context.Context, chat int64, input fields, src io.ReaderAt, size int64) (fields, error) {
+	kind, name := text(input["kind"]), text(input["name"])
 	caption := text(input["caption"])
-	if len([]rune(caption)) > 1024 ||
-		len(name) < 1 || len(name) > 240 || strings.ContainsAny(name, "/\\\r\n\x00") || name == "." || name == ".." {
+	if len([]rune(caption)) > 1024 || len(name) < 1 || len(name) > 240 || strings.ContainsAny(name, "/\\\r\n\x00") || name == "." || name == ".." {
 		return nil, errors.New("Invalid MAX upload")
 	}
 	if reply := text(input["reply"]); reply != "" {
@@ -282,10 +352,12 @@ func (c *Client) upload(chat int64, input fields) (fields, error) {
 			return nil, err
 		}
 	}
-	b, err := core.DecodeUpload(encoded)
-	if err != nil {
-		return nil, err
+	// One complete Ogg page is sufficient even for a maximally laced Opus header.
+	source := uploadSource{src, size, make([]byte, min(size, 27+255+255*255))}
+	if _, err := io.ReadFull(source.body(), source.header); err != nil {
+		return nil, core.ErrInvalidMedia
 	}
+	var err error
 	ext := strings.ToLower(filepath.Ext(name))
 	if kind == "" {
 		kind = "document"
@@ -296,35 +368,35 @@ func (c *Client) upload(chat int64, input fields) (fields, error) {
 	var attachment fields
 	switch kind {
 	case "photo":
-		attachment, err = c.uploadPhoto(name, b)
+		attachment, err = c.uploadPhoto(ctx, name, source)
 	case "document", "audio":
-		attachment, err = c.uploadFile(name, b)
+		attachment, err = c.uploadFile(ctx, name, source)
 	case "video":
-		if ext != ".mp4" || !mp4(b) {
+		if ext != ".mp4" || !mp4Header(source.header, size) {
 			return nil, errors.New("Expected an MP4 video")
 		}
-		attachment, err = c.uploadVideo(name, b, 0)
+		attachment, err = c.uploadVideo(ctx, name, source, 0)
 	case "voice":
 		duration, ok := voiceDuration(input["duration"])
-		if !ok || (ext != ".ogg" && ext != ".opus") || !core.OggOpusHeader(b) {
+		if !ok || (ext != ".ogg" && ext != ".opus") || !core.OggOpusHeader(source.header) {
 			return nil, errors.New("Voice requires OGG/Opus and a duration in seconds")
 		}
-		attachment, err = c.uploadVideo(name, b, duration)
+		attachment, err = c.uploadVideo(ctx, name, source, duration)
 	default:
 		return nil, errors.New("Unsupported MAX upload kind")
 	}
 	if err != nil {
 		return nil, err
 	}
-	return c.send(chat, fields{"text": caption, "reply": input["reply"]}, []fields{attachment})
+	return c.sendContext(ctx, chat, fields{"text": caption, "reply": input["reply"]}, []fields{attachment})
 }
 
-func (c *Client) uploadPhoto(name string, b []byte) (fields, error) {
-	contentType := http.DetectContentType(b)
+func (c *Client) uploadPhoto(ctx context.Context, name string, src uploadSource) (fields, error) {
+	contentType := http.DetectContentType(src.header)
 	if contentType != "image/jpeg" && contentType != "image/png" {
 		return nil, errors.New("Invalid MAX photo")
 	}
-	res, err := c.w.invoke(c.ctx, 80, fields{"count": 1, "type": 0, "uploaderType": 0, "profile": false})
+	res, err := c.w.invoke(ctx, 80, fields{"count": 1, "type": 0, "uploaderType": 0, "profile": false})
 	if err != nil {
 		return nil, err
 	}
@@ -338,17 +410,15 @@ func (c *Client) uploadPhoto(name string, b []byte) (fields, error) {
 	h := textproto.MIMEHeader{}
 	h.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": "file", "filename": name}))
 	h.Set("Content-Type", contentType)
-	part, err := w.CreatePart(h)
-	if err != nil {
+	if _, err := w.CreatePart(h); err != nil {
 		return nil, err
 	}
-	if _, err = part.Write(b); err != nil {
-		return nil, err
-	}
+	split := form.Len()
 	if err = w.Close(); err != nil {
 		return nil, err
 	}
-	raw, err := c.httpAsset(http.MethodPost, address, &form, map[string]string{"Content-Type": w.FormDataContentType()}, 1<<20)
+	body := io.MultiReader(bytes.NewReader(form.Bytes()[:split]), src.body(), bytes.NewReader(form.Bytes()[split:]))
+	raw, err := c.postMedia(ctx, address, body, src.size+int64(form.Len()), map[string]string{"Content-Type": w.FormDataContentType()}, attachmentID{})
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +444,8 @@ func (c *Client) uploadPhoto(name string, b []byte) (fields, error) {
 	return fields{"_type": "PHOTO", "photoToken": token}, nil
 }
 
-func (c *Client) uploadFile(name string, b []byte) (fields, error) {
-	res, err := c.w.invoke(c.ctx, 87, fields{"count": 1, "type": 0, "uploaderType": 0, "profile": false})
+func (c *Client) uploadFile(ctx context.Context, name string, src uploadSource) (fields, error) {
+	res, err := c.w.invoke(ctx, 87, fields{"count": 1, "type": 0, "uploaderType": 0, "profile": false})
 	if err != nil {
 		return nil, err
 	}
@@ -388,14 +458,11 @@ func (c *Client) uploadFile(name string, b []byte) (fields, error) {
 	if !ok || id <= 0 {
 		return nil, errors.New("Invalid MAX upload ID")
 	}
-	_, err = c.httpAsset(http.MethodPost, text(upload["url"]), bytes.NewReader(b), map[string]string{
+	_, err = c.postMedia(ctx, text(upload["url"]), src.body(), src.size, map[string]string{
 		"Content-Disposition": mime.FormatMediaType("attachment", map[string]string{"filename": name}),
-		"Content-Range":       fmt.Sprintf("0-%d/%d", len(b)-1, len(b)),
-	}, 1<<20)
+		"Content-Range":       fmt.Sprintf("0-%d/%d", src.size-1, src.size),
+	}, attachmentID{c.w, "fileId", id})
 	if err != nil {
-		return nil, err
-	}
-	if err := c.waitAttachment("fileId", id); err != nil {
 		return nil, err
 	}
 	return fields{"_type": "FILE", "fileId": id}, nil
@@ -435,20 +502,21 @@ func voiceDuration(v any) (int64, bool) {
 	return ms, ok && ms > 0
 }
 
-func mp4(b []byte) bool {
+func mp4(b []byte) bool { return mp4Header(b, int64(len(b))) }
+func mp4Header(b []byte, total int64) bool {
 	if len(b) < 16 || string(b[4:8]) != "ftyp" {
 		return false
 	}
-	size := int(binary.BigEndian.Uint32(b))
-	return size >= 16 && size <= len(b) && size%4 == 0
+	size := int64(binary.BigEndian.Uint32(b))
+	return size >= 16 && size <= total && size%4 == 0
 }
 
-func (c *Client) uploadVideo(name string, b []byte, voiceMS int64) (fields, error) {
+func (c *Client) uploadVideo(ctx context.Context, name string, src uploadSource, voiceMS int64) (fields, error) {
 	params := fields{"count": 1, "type": 0, "uploaderType": 0, "profile": false}
 	if voiceMS > 0 {
 		params["type"], params["uploaderType"] = 2, 1
 	}
-	res, err := c.w.invoke(c.ctx, 82, params)
+	res, err := c.w.invoke(ctx, 82, params)
 	if err != nil {
 		return nil, err
 	}
@@ -464,47 +532,22 @@ func (c *Client) uploadVideo(name string, b []byte, voiceMS int64) (fields, erro
 	}
 	headers := map[string]string{
 		"Content-Disposition": mime.FormatMediaType("attachment", map[string]string{"filename": name}),
-		"Content-Range":       fmt.Sprintf("bytes 0-%d/%d", len(b)-1, len(b)),
+		"Content-Range":       fmt.Sprintf("bytes 0-%d/%d", src.size-1, src.size),
 	}
 	if voiceMS > 0 {
 		headers["Content-Type"] = "application/octet-stream"
 		headers["User-Agent"] = "OKMessages/26.37.1%20%28Linux%3B%20Chrome%3B%201080x1920%201.0x%29"
 	}
-	_, err = c.httpAsset(http.MethodPost, text(item["url"]), bytes.NewReader(b), headers, 1<<20)
+	var confirmation attachmentID
+	if voiceMS == 0 {
+		confirmation = attachmentID{c.w, "videoId", id}
+	}
+	_, err = c.postMedia(ctx, text(item["url"]), src.body(), src.size, headers, confirmation)
 	if err != nil {
 		return nil, err
 	}
 	if voiceMS > 0 {
 		return fields{"_type": "AUDIO", "token": token, "duration": voiceMS, "wave": make([]byte, 80)}, nil
 	}
-	if err = c.waitAttachment("videoId", id); err != nil {
-		return nil, err
-	}
 	return fields{"_type": "VIDEO", "videoId": id, "token": token, "videoType": 0}, nil
-}
-
-func (c *Client) waitAttachment(key string, id int64) error {
-	timeout := time.NewTimer(45 * time.Second)
-	defer timeout.Stop()
-	heartbeat := time.NewTicker(20 * time.Second)
-	defer heartbeat.Stop()
-	for {
-		select {
-		case <-c.ctx.Done():
-			return c.ctx.Err()
-		case <-c.w.done:
-			return errors.New("MAX disconnected")
-		case <-timeout.C:
-			return errors.New("MAX upload confirmation timed out")
-		case <-heartbeat.C:
-			if _, err := c.w.invoke(c.ctx, 1, fields{"interactive": false}); err != nil {
-				return err
-			}
-		case f := <-c.w.events:
-			if n, ok := number(f.body[key]); f.opcode == 136 && ok && n == id {
-				return nil
-			}
-			c.event(f)
-		}
-	}
 }

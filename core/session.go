@@ -43,7 +43,14 @@ func (s *Session) Call(op, inputJSON string) (string, error) {
 		}
 	}
 	var in map[string]any
-	if len(inputJSON) > 34<<20 || json.Unmarshal([]byte(inputJSON), &in) != nil || in == nil {
+	limit := 34 << 20
+	switch op {
+	case "uploadStart", "downloadStart", "downloadChunk", "uploadFinish", "transferCancel", "transferStatus", "transferClose":
+		limit = 64 << 10
+	case "uploadChunk":
+		limit = ChunkSize * 2
+	}
+	if len(inputJSON) > limit || json.Unmarshal([]byte(inputJSON), &in) != nil || in == nil {
 		return "", errors.New("INVALID_INPUT")
 	}
 	var result any

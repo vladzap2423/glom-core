@@ -143,6 +143,16 @@ func (c *Client) messageRow(chat string, m fields, live bool) fields {
 
 func (c *Client) event(f frame) {
 	switch f.opcode {
+	case 136:
+		for _, key := range []string{"fileId", "videoId"} {
+			id, ok := number(f.body[key])
+			if ch := c.confirmations[attachmentID{c.w, key, id}]; ok && ch != nil {
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
+			}
+		}
 	case 67, 128:
 		m, chat := unwrapMessage(f.body)
 		if chat != "" && m != nil {

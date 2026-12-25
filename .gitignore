@@ -4,5 +4,6 @@
 !go.mod
 !go.sum
 !NOTICES.txt
+!telegram/TDLib-LICENSE.txt
 !*.md
 !.gitignore

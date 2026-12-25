@@ -47,3 +47,16 @@ func TestMultipleOfflineProfiles(t *testing.T) {
 		defer client.Close()
 	}
 }
+
+func TestInvalidTelegramConfigAndLoadReleaseProfile(t *testing.T) {
+	dir, slot, key := t.TempDir(), uuid.NewString(), make([]byte, 32)
+	hash := "0123456789abcdef0123456789abcdef"
+	if _, err := OpenTelegram(dir, slot, key, "./libtdjson", 1, hash); err == nil || err.Error() != "INVALID_CONFIG" {
+		t.Fatal("relative path accepted", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := OpenTelegram(dir, slot, key, dir+"/missing-file", 1, hash); err == nil || err.Error() != "TDLIB_UNAVAILABLE" {
+			t.Fatal("lock retained or wrong error", err)
+		}
+	}
+}

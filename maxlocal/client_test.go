@@ -2,6 +2,7 @@ package maxlocal
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -39,6 +40,11 @@ func waitFor(t *testing.T, client *Client, accept func(fields) bool) fields {
 }
 
 func TestWebSocketLoginHistoryAndSend(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { exerciseMAX(t, false) })
+	t.Run("stream", func(t *testing.T) { exerciseMAX(t, true) })
+}
+
+func exerciseMAX(t *testing.T, stream bool) {
 	var mutex sync.Mutex
 	var qrRequests, logins, sends, marks int
 	var changedProfile bool
@@ -225,6 +231,9 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 		t.Fatal(putErr)
 	}
 	downloadInput := fields{"key": chatKey, "id": "910000000000001"}
+	if stream {
+		checkStreamDownload(t, client, downloadInput)
+	}
 	if value, err := client.Call("download", downloadInput); err != nil || object(value)["base64"] != "cGhvdG8=" {
 		t.Fatalf("Attachment download: %v %v", value, err)
 	}
@@ -271,7 +280,7 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 			t.Error("Invalid upload request")
 		}
 		raw, err := io.ReadAll(req.Body)
-		if err != nil || (!mp4(raw) && !core.OggOpusHeader(raw)) {
+		if err != nil || req.ContentLength != int64(len(raw)) || (!mp4(raw) && !core.OggOpusHeader(raw)) {
 			t.Error("Wrong upload content")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -290,7 +299,17 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 	} {
 		upload := fields{"key": chatKey, "name": item.name, "kind": item.kind, "duration": 1.25,
 			"base64": base64.StdEncoding.EncodeToString(item.data)}
-		if _, err := client.Call("upload", upload); err != nil {
+		if stream {
+			delete(upload, "base64")
+			src := openStreamFixture(t)
+			if _, err := src.Write(item.data); err != nil {
+				t.Fatal(err)
+			}
+			value, err := client.UploadStream(context.Background(), upload, src, int64(len(item.data)))
+			if err != nil || object(value)["receipt"] != "accepted" || text(object(value)["id"]) == "" {
+				t.Fatalf("stream receipt %v %v", value, err)
+			}
+		} else if _, err := client.Call("upload", upload); err != nil {
 			t.Fatal(err)
 		}
 	}

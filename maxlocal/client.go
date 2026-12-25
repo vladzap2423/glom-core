@@ -53,6 +53,7 @@ type Client struct {
 	vault          string
 	aead           cipher.AEAD
 	mediaHTTP      *http.Client
+	confirmations  map[attachmentID]chan struct{}
 	address        string
 	session        session
 	flow           loginFlow

@@ -14,12 +14,15 @@ import (
 )
 
 type request struct {
-	ID     uint64          `json:"rid,omitempty"`
-	Op     string          `json:"op"`
-	Source string          `json:"source"`
-	Dir    string          `json:"dir"`
-	Slot   string          `json:"slot"`
-	Input  json.RawMessage `json:"input"`
+	ID        uint64          `json:"rid,omitempty"`
+	Op        string          `json:"op"`
+	Source    string          `json:"source"`
+	Dir       string          `json:"dir"`
+	Slot      string          `json:"slot"`
+	TDLibPath string          `json:"tdlibPath"`
+	APIID     int64           `json:"apiId"`
+	APIHash   string          `json:"apiHash"`
+	Input     json.RawMessage `json:"input"`
 }
 type response struct {
 	ID     uint64          `json:"rid,omitempty"`
@@ -94,7 +97,14 @@ func serve(r io.Reader, w io.Writer, key []byte, open func(string, string, strin
 				emit(req.ID, response{Error: "NOT_OPEN"})
 				continue
 			}
-			opened, err := open(req.Source, req.Dir, req.Slot, key)
+			var opened caller
+			var err error
+			if req.Source == "Telegram" {
+				opened, err = bridge.OpenTelegram(req.Dir, req.Slot, key, req.TDLibPath, req.APIID, req.APIHash)
+				req.APIHash = ""
+			} else {
+				opened, err = open(req.Source, req.Dir, req.Slot, key)
+			}
 			clear(key)
 			if err != nil {
 				emit(req.ID, failure(err))

@@ -184,6 +184,10 @@ func (c *Client) nextCID() int64 {
 }
 
 func (c *Client) send(chat int64, input fields, attachments []fields) (fields, error) {
+	return c.sendContext(c.ctx, chat, input, attachments)
+}
+
+func (c *Client) sendContext(ctx context.Context, chat int64, input fields, attachments []fields) (fields, error) {
 	body := strings.TrimSpace(text(input["text"]))
 	if attachments == nil {
 		attachments = []fields{}
@@ -199,7 +203,7 @@ func (c *Client) send(chat int64, input fields, attachments []fields) (fields, e
 		}
 		message["link"] = fields{"type": "REPLY", "messageId": id}
 	}
-	result, err := c.w.invoke(c.ctx, 64, fields{"chatId": chat, "message": message, "notify": true})
+	result, err := c.w.invoke(ctx, 64, fields{"chatId": chat, "message": message, "notify": true})
 	if err != nil {
 		return nil, err
 	}
