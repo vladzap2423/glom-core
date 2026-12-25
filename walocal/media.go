@@ -19,11 +19,13 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/vladzap2423/pingvela-core/core"
 )
 
-const mediaLimit = 24 * 1024 * 1024
+const mediaLimit = core.MediaLimit
 
-var tooLarge = errors.New("TOO_LARGE")
+var tooLarge = core.ErrMediaTooLarge
 
 type downloadLimitKey struct{}
 
@@ -197,32 +199,34 @@ func (c *Client) avatar(ctx context.Context, jid types.JID) (any, error) {
 	return binary(data), nil
 }
 
+func mediaSeconds(value any) (uint32, error) {
+	if value == nil {
+		return 0, nil
+	}
+	ms, ok := core.MediaDurationMS(value, 86400000)
+	if !ok {
+		return 0, invalid
+	}
+	return uint32((ms + 999) / 1000), nil
+}
+
 func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any) (any, error) {
 	name, encoded, kind := str(input["name"]), str(input["base64"]), str(input["kind"])
 	if name == "" || len(name) > 240 || name != strings.TrimSpace(name) || strings.HasPrefix(name, ".") ||
 		strings.HasSuffix(name, ".") || strings.ContainsAny(name, `/\:<>"|?*`) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return nil, invalid
 	}
-	if len(encoded) > base64.StdEncoding.EncodedLen(mediaLimit) {
-		return nil, tooLarge
-	}
-	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(data) == 0 {
-		return nil, invalid
-	}
-	if len(data) > mediaLimit {
-		return nil, tooLarge
+	data, err := core.DecodeUpload(encoded)
+	if err != nil {
+		return nil, err
 	}
 	caption := str(input["caption"])
 	if len(utf16.Encode([]rune(caption))) > 1024 {
 		return nil, invalid
 	}
-	duration := float64(0)
-	if input["duration"] != nil {
-		duration, err = decimal(input["duration"], 0, 86400)
-		if err != nil || duration != float64(uint32(duration)) {
-			return nil, invalid
-		}
+	duration, err := mediaSeconds(input["duration"])
+	if err != nil {
+		return nil, err
 	}
 	if kind == "" {
 		kind = "document"
@@ -246,8 +250,7 @@ func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any
 		}
 		media = whatsmeow.MediaAudio
 	case "voice":
-		if duration == 0 || !bytes.HasPrefix(data, []byte("OggS")) ||
-			!bytes.Contains(data[:min(len(data), 512)], []byte("OpusHead")) {
+		if duration == 0 || !core.OggOpusHeader(data) {
 			return nil, errors.New("INVALID_MEDIA")
 		}
 		detected, media = "audio/ogg; codecs=opus", whatsmeow.MediaAudio
@@ -274,11 +277,11 @@ func (c *Client) upload(ctx context.Context, jid types.JID, input map[string]any
 	case whatsmeow.MediaVideo:
 		message.VideoMessage = &waE2E.VideoMessage{URL: url, DirectPath: path, Mimetype: mime, FileLength: length,
 			MediaKey: key, FileSHA256: hash, FileEncSHA256: encryptedHash, Caption: proto.String(caption), ContextInfo: reply,
-			Seconds: proto.Uint32(uint32(duration)), GifPlayback: proto.Bool(kind == "animation"), StreamingSidecar: result.StreamingSidecar}
+			Seconds: proto.Uint32(duration), GifPlayback: proto.Bool(kind == "animation"), StreamingSidecar: result.StreamingSidecar}
 	case whatsmeow.MediaAudio:
 		message.AudioMessage = &waE2E.AudioMessage{URL: url, DirectPath: path, Mimetype: mime, FileLength: length,
 			MediaKey: key, FileSHA256: hash, FileEncSHA256: encryptedHash, ContextInfo: reply,
-			Seconds: proto.Uint32(uint32(duration)), PTT: proto.Bool(kind == "voice")}
+			Seconds: proto.Uint32(duration), PTT: proto.Bool(kind == "voice")}
 	case whatsmeow.MediaDocument:
 		message.DocumentMessage = &waE2E.DocumentMessage{URL: url, DirectPath: path, Mimetype: mime, FileLength: length,
 			MediaKey: key, FileSHA256: hash, FileEncSHA256: encryptedHash, FileName: proto.String(name),

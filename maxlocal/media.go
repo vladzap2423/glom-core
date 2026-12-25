@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -18,9 +17,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vladzap2423/pingvela-core/core"
 )
 
-const mediaLimit = 24 << 20
+const mediaLimit = core.MediaLimit
 
 func attachmentDetails(items []any) ([]fields, []fields) {
 	files, refs := []fields{}, []fields{}
@@ -272,7 +273,7 @@ func (c *Client) downloadURL(chat, mid int64, ref fields) (string, error) {
 func (c *Client) upload(chat int64, input fields) (fields, error) {
 	kind, name, encoded := text(input["kind"]), text(input["name"]), text(input["base64"])
 	caption := text(input["caption"])
-	if len([]rune(caption)) > 1024 || len(encoded) > base64.StdEncoding.EncodedLen(mediaLimit) ||
+	if len([]rune(caption)) > 1024 ||
 		len(name) < 1 || len(name) > 240 || strings.ContainsAny(name, "/\\\r\n\x00") || name == "." || name == ".." {
 		return nil, errors.New("Invalid MAX upload")
 	}
@@ -281,9 +282,9 @@ func (c *Client) upload(chat int64, input fields) (fields, error) {
 			return nil, err
 		}
 	}
-	b, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(b) == 0 || len(b) > mediaLimit {
-		return nil, errors.New("Invalid MAX upload data")
+	b, err := core.DecodeUpload(encoded)
+	if err != nil {
+		return nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(name))
 	if kind == "" {
@@ -305,7 +306,7 @@ func (c *Client) upload(chat int64, input fields) (fields, error) {
 		attachment, err = c.uploadVideo(name, b, 0)
 	case "voice":
 		duration, ok := voiceDuration(input["duration"])
-		if !ok || (ext != ".ogg" && ext != ".opus") || !oggOpus(b) {
+		if !ok || (ext != ".ogg" && ext != ".opus") || !core.OggOpusHeader(b) {
 			return nil, errors.New("Voice requires OGG/Opus and a duration in seconds")
 		}
 		attachment, err = c.uploadVideo(name, b, duration)
@@ -426,29 +427,12 @@ func videoURL(asset fields) string {
 }
 
 func voiceDuration(v any) (int64, bool) {
-	seconds, ok := v.(float64)
-	if !ok {
-		if n, isNumber := v.(json.Number); isNumber {
-			var err error
-			seconds, err = n.Float64()
-			ok = err == nil
-		} else if n, whole := number(v); whole {
-			seconds, ok = float64(n), true
-		}
+	// Preserve integer representations accepted by legacy MAX callers.
+	if n, ok := number(v); ok {
+		v = n
 	}
-	if !ok || math.IsNaN(seconds) || seconds < 0.001 || seconds > 2147483.647 {
-		return 0, false
-	}
-	return int64(math.Round(seconds * 1000)), true
-}
-
-func oggOpus(b []byte) bool {
-	if len(b) < 27 || string(b[:4]) != "OggS" || b[4] != 0 || b[5]&2 == 0 || b[26] == 0 {
-		return false
-	}
-	start := 27 + int(b[26])
-	return len(b) >= start+19 && b[27] >= 19 &&
-		string(b[start:start+8]) == "OpusHead" && b[start+8] == 1 && b[start+9] != 0
+	ms, ok := core.MediaDurationMS(v, 2147483647)
+	return ms, ok && ms > 0
 }
 
 func mp4(b []byte) bool {
