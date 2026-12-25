@@ -22,7 +22,7 @@ func (p *fixture) Close() error { p.closed++; return nil }
 func TestSessionShutdownAndArchive(t *testing.T) {
 	p := &fixture{watching: make(chan struct{})}
 	s := NewSession(p, true)
-	for _, op := range []string{"send", "upload", "markRead", "auth", "unknown"} {
+	for _, op := range []string{"send", "upload", "markRead", "auth", "enqueue", "cancelQueued", "resolveQueued", "unknown"} {
 		if _, err := s.Call(op, "{}"); err == nil || err.Error() != "RESTORED_READ_ONLY" {
 			t.Fatal(op, err)
 		}

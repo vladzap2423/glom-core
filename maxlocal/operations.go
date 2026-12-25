@@ -19,6 +19,16 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 		return nil, errors.New("MAX account closed")
 	}
 	switch op {
+	case "outbox", "enqueue", "cancelQueued", "resolveQueued":
+		if c.restored && op != "outbox" {
+			return nil, errors.New("RESTORED_READ_ONLY")
+		}
+		if op == "enqueue" {
+			if _, err := c.chat(input); err != nil {
+				return nil, err
+			}
+		}
+		return c.history.Outbox(op, input)
 	case "changes", "chats", "draft", "saveDraft", "setLocalName":
 		return c.history.Call(op, input)
 	}
@@ -322,4 +332,19 @@ func (c *Client) command(chat int64, input fields) (any, error) {
 
 func (c *Client) Watch(ctx context.Context, in map[string]any) (any, error) {
 	return c.history.Watch(ctx, in)
+}
+
+func (c *Client) dispatchQueued() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx.Err() != nil || c.closed || c.restored || !c.ready || c.w == nil || c.session.Account == "" {
+		return false, nil
+	}
+	return c.history.DispatchNext(func(in fields) (any, error) {
+		chat, err := c.chat(in)
+		if err != nil {
+			return nil, err
+		}
+		return c.send(chat, in, nil)
+	})
 }

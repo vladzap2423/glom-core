@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"github.com/vladzap2423/pingvela-core/history"
 	"github.com/vladzap2423/pingvela-core/internal/voice"
 	"strings"
 	"sync"
@@ -140,6 +141,10 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 				if counter == 1 {
 					if msg["text"] != "Hello back" || identifier(object(msg["link"])["messageId"]) != "910000000000001" {
 						t.Error("Invalid send contents")
+					}
+				} else if counter == 4 {
+					if msg["text"] != "Queued while offline" || identifier(object(msg["link"])["messageId"]) != "910000000000001" {
+						t.Error("wrong queued reply")
 					}
 				} else {
 					attachments := list(msg["attaches"])
@@ -313,12 +318,35 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a previous offline session persisting a reply before exit.
+	h, err := history.Open(dir, "slot", source, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := fields{"requestId": "offline", "key": chatKey, "text": "Queued while offline", "reply": "910000000000001"}
+	if _, err = h.Outbox("enqueue", queued); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Close(); err != nil {
+		t.Fatal(err)
+	}
 	client, err = newClient(dir, "slot", key, address)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
 	waitFor(t, client, func(state fields) bool { return state["step"] == "ready" })
+	waitFor(t, client, func(fields) bool {
+		entries, err := client.Call("outbox", fields{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := entries.([]fields)
+		return len(rows) == 1 && rows[0]["state"] == "sent" && rows[0]["messageId"] == "910000000000012"
+	})
+	if row, err := client.Call("enqueue", queued); err != nil || object(row)["state"] != "sent" {
+		t.Fatal("retry did not return original receipt", err)
+	}
 	if err := client.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +368,9 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 	if err != nil || len(rows.([]fields)) != 0 {
 		t.Fatal("Previous account history survived the reset")
 	}
+	if queued, err := client.Call("outbox", fields{}); err != nil || len(queued.([]fields)) != 0 {
+		t.Fatal("queue remained after account change")
+	}
 	if _, err := os.Stat(filepath.Join(dir, "media")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Previous account media survived the reset: %v", err)
 	}
@@ -348,7 +379,7 @@ func TestWebSocketLoginHistoryAndSend(t *testing.T) {
 	}
 	mutex.Lock()
 	defer mutex.Unlock()
-	if qrRequests != 1 || logins != 4 || sends != 3 || marks != 3 {
+	if qrRequests != 1 || logins != 4 || sends != 4 || marks != 3 {
 		t.Fatalf("Unexpected protocol usage: QR %d, login %d, send %d, mark %d", qrRequests, logins, sends, marks)
 	}
 

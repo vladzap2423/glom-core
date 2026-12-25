@@ -37,7 +37,7 @@ func (s *Session) Call(op, inputJSON string) (string, error) {
 	}
 	if s.archive {
 		switch op {
-		case "chats", "messages", "status", "changes", "search", "draft", "download", "capabilities":
+		case "chats", "messages", "status", "outbox", "changes", "search", "draft", "download", "capabilities":
 		default:
 			return "", errors.New("RESTORED_READ_ONLY")
 		}

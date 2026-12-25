@@ -44,6 +44,7 @@ func (c *Client) onEvent(wa *whatsmeow.Client, event any) bool {
 		c.phoneMode, c.phoneForm = false, false
 		c.stateMu.Unlock()
 		c.history.NamesChanged()
+		c.history.WakeOutbox()
 		return true
 	case *events.Disconnected:
 		c.history.NamesChanged()

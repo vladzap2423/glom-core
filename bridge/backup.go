@@ -114,6 +114,11 @@ func ExportBackup(source, dir, slot, file string, key, backupKey []byte) error {
 		return errors.New("BUSY")
 	}
 	defer openSlots.Delete(path)
+	lock, err := sqlfile.LockProfile(path)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	for _, name := range []string{"messages.db", "messages.db-wal", "messages.db-shm"} {
 		info, err := os.Lstat(filepath.Join(path, name))
 		if errors.Is(err, os.ErrNotExist) && name != "messages.db" {

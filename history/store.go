@@ -29,6 +29,7 @@ type Store struct {
 	slot, source string
 	mu           sync.Mutex
 	feed         *core.Feed
+	wakeOutbox   chan struct{}
 	closed       bool
 }
 
@@ -61,12 +62,15 @@ func Open(dir, slot, source string, key []byte) (*Store, error) {
  create table if not exists revoked(chat text,id text,primary key(chat,id));
  create trigger if not exists reject_replays before insert on messages when exists(select 1 from revoked where chat=new.chat and id=new.id) begin select raise(ignore); end;
  create index if not exists bychat on messages(chat,t,seq);
- create index if not exists bytime on messages(t,seq);`)
+ create index if not exists bytime on messages(t,seq);` + outboxSchema)
+	if e == nil {
+		_, e = db.Exec("update outbox set state='uncertain', updated_at=? where state='sending'", time.Now().UnixMilli())
+	}
 	if e != nil {
 		db.Close()
 		return nil, errors.New("HISTORY_OPEN_FAILED")
 	}
-	return &Store{db: db, slot: slot, source: source, feed: core.NewFeed()}, nil
+	return &Store{db: db, slot: slot, source: source, feed: core.NewFeed(), wakeOutbox: make(chan struct{}, 1)}, nil
 }
 func (s *Store) scope() core.Scope      { return core.Scope{Source: s.source, Slot: s.slot} }
 func (s *Store) Key(chat string) string { return s.scope().Key(chat) }
@@ -88,9 +92,20 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 func (s *Store) Clear() error {
-	_, e := s.db.Exec("begin;delete from chats;delete from revoked;commit;pragma wal_checkpoint(truncate)")
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("delete from outbox;delete from chats;delete from revoked"); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
 	s.feed.Publish(core.Reset, "")
-	return e
+	_, err = s.db.Exec("pragma wal_checkpoint(truncate)")
+	return err
 }
 func (s *Store) Chat(id, title string, unread int) error {
 	return s.upsertChat(id, title, unread, false)

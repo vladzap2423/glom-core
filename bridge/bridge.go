@@ -13,12 +13,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/pingvela-core/internal/sqlfile"
 )
 
 type Client struct {
 	session *core.Session
 	once    sync.Once
 	path    string
+	lock    *os.File
 }
 
 var openSlots sync.Map
@@ -42,8 +44,14 @@ func Open(source, dir, slot string, key []byte) (*Client, error) {
 	if _, loaded := openSlots.LoadOrStore(path, true); loaded {
 		return nil, errors.New("BUSY")
 	}
+	lock, e := sqlfile.LockProfile(path)
+	if e != nil {
+		openSlots.Delete(path)
+		return nil, e
+	}
 	_, markerErr := os.Lstat(filepath.Join(path, ".restored"))
 	if markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) {
+		lock.Close()
 		openSlots.Delete(path)
 		return nil, errors.New("STORAGE_ERROR")
 	}
@@ -52,10 +60,11 @@ func Open(source, dir, slot string, key []byte) (*Client, error) {
 	mac.Write([]byte("pingvela/mobile/v1/" + source + "/" + slot))
 	p, e := create(source, path, slot, mac.Sum(nil), restored)
 	if e != nil {
+		lock.Close()
 		openSlots.Delete(path)
 		return nil, errors.New("OPEN_FAILED")
 	}
-	return &Client{session: core.NewSession(p, restored), path: path}, nil
+	return &Client{session: core.NewSession(p, restored), path: path, lock: lock}, nil
 }
 func (c *Client) Call(op, inputJSON string) (string, error) {
 	return c.session.Call(op, inputJSON)
@@ -63,7 +72,7 @@ func (c *Client) Call(op, inputJSON string) (string, error) {
 func (c *Client) Close() error {
 	var err error
 	c.once.Do(func() {
-		err = c.session.Close()
+		err = errors.Join(c.session.Close(), c.lock.Close())
 		openSlots.Delete(c.path)
 	})
 	return err

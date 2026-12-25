@@ -88,6 +88,16 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 		return c.accountPhone(), nil
 	}
 	switch op {
+	case "outbox", "enqueue", "cancelQueued", "resolveQueued":
+		if c.restored && op != "outbox" {
+			return nil, errors.New("RESTORED_READ_ONLY")
+		}
+		if op == "enqueue" {
+			if _, err := c.destination(input); err != nil {
+				return nil, err
+			}
+		}
+		return c.history.Outbox(op, input)
 	case "chats", "search":
 		return c.history.CallWithNames(op, input, c.names(op != "chats"))
 	case "changes":
@@ -178,15 +188,7 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 	}
 	switch op {
 	case "send":
-		reply, err := c.reply(jid, input)
-		if err != nil {
-			return nil, err
-		}
-		message, err := textMessage(str(input["text"]), reply)
-		if err != nil {
-			return nil, err
-		}
-		return c.recordSent(ctx, jid, message)
+		return c.sendText(ctx, jid, input)
 	case "markRead":
 		return c.sendReads(ctx, jid, input["lastId"], c.wa.MarkRead)
 	case "react":
@@ -345,4 +347,33 @@ func (c *Client) command(ctx context.Context, jid types.JID, input map[string]an
 
 func (c *Client) Watch(ctx context.Context, in map[string]any) (any, error) {
 	return c.history.Watch(ctx, in)
+}
+
+func (c *Client) sendText(ctx context.Context, jid types.JID, input map[string]any) (any, error) {
+	reply, err := c.reply(jid, input)
+	if err != nil {
+		return nil, err
+	}
+	message, err := textMessage(str(input["text"]), reply)
+	if err != nil {
+		return nil, err
+	}
+	return c.recordSent(ctx, jid, message)
+}
+
+func (c *Client) dispatchQueued() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx.Err() != nil || c.closed || c.restored || c.wa == nil || !c.wa.IsConnected() || !c.wa.IsLoggedIn() || c.ownJID().IsEmpty() {
+		return false, nil
+	}
+	return c.history.DispatchNext(func(in map[string]any) (any, error) {
+		jid, err := c.destination(in)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(c.ctx, 45*time.Second)
+		defer cancel()
+		return c.sendText(ctx, jid, in)
+	})
 }

@@ -15,6 +15,7 @@ type Kind string
 const (
 	Chat       Kind = "chat"
 	Messages   Kind = "messages"
+	Outbox     Kind = "outbox"
 	Read       Kind = "read"
 	Draft      Kind = "draft"
 	Names      Kind = "names"
@@ -67,7 +68,7 @@ func (f *Feed) Publish(kind Kind, key string) {
 		return
 	}
 	switch kind {
-	case Chat, Messages, Read, Draft:
+	case Chat, Messages, Read, Draft, Outbox:
 		if key == "" || len(key) > 2048 {
 			kind, key = Reset, ""
 		}

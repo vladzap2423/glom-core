@@ -136,6 +136,7 @@ func New(dir, slot string, key []byte) (*Client, error) {
 		c.Close()
 		return nil, err
 	}
+	go c.history.RunOutbox(c.ctx, c.dispatchQueued)
 	return c, nil
 }
 

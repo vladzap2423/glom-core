@@ -133,6 +133,7 @@ func openClient(dir, slot string, key []byte, address string, restored bool) (*C
 		close(c.done)
 	} else {
 		go c.loop()
+		go c.history.RunOutbox(c.ctx, c.dispatchQueued)
 	}
 	return c, nil
 }
@@ -657,6 +658,7 @@ func (c *Client) login(token string) error {
 	c.marker, c.syncAt = time.Now().UnixMilli(), time.Now()
 	c.pages = make(map[string]historyPage)
 	c.history.ConnectionChanged()
+	c.history.WakeOutbox()
 	if c.activeChat != "" {
 		if c.failures >= 2 && strings.HasPrefix(c.lastDisconnect, "OP49_") {
 			// Do not immediately repeat the same failed history query at every login.
