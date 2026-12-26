@@ -64,7 +64,7 @@ func form(state obj) (obj, error) {
 		r["step"] = "qr"
 		r["wait"] = true
 		link := str(state["link"])
-		if !strings.HasPrefix(link, "tg://login?token=") || len(link) > 2048 {
+		if !strings.HasPrefix(link, "tg://login?token=") || len(link) <= len("tg://login?token=") || len(link) > 2048 {
 			return nil, invalid
 		}
 		png, err := qrcode.Encode(link, qrcode.Medium, 320)
@@ -124,34 +124,42 @@ func (c *Client) auth(in obj) (any, error) {
 	fields := object(in["fields"])
 	method := ""
 	args := obj{}
-	switch result["step"] {
-	case "phone":
-		if fields["method"] == "qr" || fields["qr"] == "true" {
+	// TDLib persists pending challenges across restarts. An explicit new login
+	// can replace a pending challenge, but restoring with an empty phone must
+	// resume it without requesting a new code.
+	step := result["step"]
+	qr := fields["method"] == "qr" || fields["qr"] == "true"
+	raw := str(fields["phone"])
+	canRestart := op == "begin" && (step == "code" || step == "emailCode" || step == "email" || step == "password")
+	switch {
+	case step == "phone" || canRestart && (qr || raw != ""):
+		if qr {
 			method = "requestQrCodeAuthentication"
 			args["other_user_ids"] = []int64{}
-		} else if raw := str(fields["phone"]); raw != "" {
+		} else if raw != "" {
 			n, err := phone.Normalize(raw)
 			if err != nil {
-				return nil, err
+				result["error"] = "TELEGRAM_PHONE_INVALID"
+				return result, nil
 			}
 			method = "setAuthenticationPhoneNumber"
 			args["phone_number"] = n
 		}
-	case "code", "emailCode":
+	case step == "code" || step == "emailCode":
 		if code := strings.TrimSpace(str(fields["code"])); code != "" && len(code) <= 128 {
 			method = "checkAuthenticationCode"
 			args["code"] = code
-			if result["step"] == "emailCode" {
+			if step == "emailCode" {
 				method = "checkAuthenticationEmailCode"
 				args["code"] = obj{"@type": "emailAddressAuthenticationCode", "code": code}
 			}
 		}
-	case "email":
+	case step == "email":
 		if email := strings.TrimSpace(str(fields["email"])); email != "" && len(email) <= 254 {
 			method = "setAuthenticationEmailAddress"
 			args["email_address"] = email
 		}
-	case "password":
+	case step == "password":
 		if password := str(fields["password"]); password != "" && len(password) <= 2048 {
 			method = "checkAuthenticationPassword"
 			args["password"] = password
@@ -160,7 +168,25 @@ func (c *Client) auth(in obj) (any, error) {
 	if method == "" {
 		return result, nil
 	}
+	c.mu.Lock()
+	revision := c.authRevision
+	c.mu.Unlock()
 	if _, err = c.td.Do(c.ctx, method, args); err != nil {
+		// Expiration or confirmation on another device can change the challenge
+		// even if this request failed. Never ask for a stale code again.
+		c.mu.Lock()
+		latest, changed := c.lastAuth, revision != c.authRevision
+		c.mu.Unlock()
+		if changed && latest != nil {
+			next, formErr := form(latest)
+			if formErr != nil {
+				return nil, formErr
+			}
+			if next["step"] == "ready" {
+				return next, nil
+			}
+			result = next
+		}
 		result["error"] = err.Error()
 		return result, nil
 	}

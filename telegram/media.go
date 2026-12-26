@@ -152,6 +152,15 @@ func (c *Client) mediaDownload(ctx context.Context, in obj, dst core.StreamFile,
 	hit := false
 	token := fingerprint(file)
 	var nativePath string
+	sink, durable := dst.(core.ResumeSink)
+	var offset int64
+	if durable {
+		var tag string
+		offset, tag = sink.Prefix()
+		if offset != 0 && (token == "" || tag != telegramRangeTag(token, integer(file["size"])) || offset >= integer(file["size"])) {
+			return notFound
+		}
+	}
 	if c.cache != nil {
 		lock := &c.cache.files[fileID%int64(len(c.cache.files))]
 		lock.Lock()
@@ -160,7 +169,7 @@ func (c *Client) mediaDownload(ctx context.Context, in obj, dst core.StreamFile,
 		if avatar {
 			ref = "avatar"
 		}
-		if token != "" {
+		if token != "" && offset == 0 {
 			hit, err = c.cache.ReadStream(ctx, false, dst, dec(chatID), ref, token)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -180,29 +189,36 @@ func (c *Client) mediaDownload(ctx context.Context, in obj, dst core.StreamFile,
 		if c.cache != nil {
 			defer func() { c.nativeCleanup(fileID, nativePath) }()
 		}
-		result, err := c.td.Do(ctx, "downloadFile", obj{"file_id": fileID, "priority": 16, "offset": 0, "limit": limit + 1, "synchronous": true})
-		if err != nil {
-			if ctx.Err() != nil {
-				cancelCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
-				defer cancel()
-				_, _ = c.td.Do(cancelCtx, "cancelDownloadFile", obj{"file_id": fileID, "only_if_pending": false})
+		// Only a stable, known-length attachment can be resumed byte-for-byte.
+		if durable && token != "" && integer(file["size"]) > telegramRangeSize {
+			if err = c.downloadRanges(ctx, file, sink, &nativePath); err != nil {
+				return err
 			}
-			return err
-		}
-		if integer(result["id"]) != fileID {
-			return notFound
-		}
-		local := object(result["local"])
-		if max(integer(result["size"]), integer(local["downloaded_size"])) > limit {
-			return core.ErrMediaTooLarge
-		}
-		if local["is_downloading_completed"] != true {
-			return mediaFailed
-		}
-		path, _ := local["path"].(string)
-		nativePath = path
-		if err = c.mediaCopy(ctx, dst, path, max(integer(result["size"]), integer(file["size"])), limit); err != nil {
-			return err
+		} else {
+			result, err := c.td.Do(ctx, "downloadFile", obj{"file_id": fileID, "priority": 16, "offset": 0, "limit": limit + 1, "synchronous": true})
+			if err != nil {
+				if ctx.Err() != nil {
+					cancelCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+					defer cancel()
+					_, _ = c.td.Do(cancelCtx, "cancelDownloadFile", obj{"file_id": fileID, "only_if_pending": false})
+				}
+				return err
+			}
+			if integer(result["id"]) != fileID {
+				return notFound
+			}
+			local := object(result["local"])
+			if max(integer(result["size"]), integer(local["downloaded_size"])) > limit {
+				return core.ErrMediaTooLarge
+			}
+			if local["is_downloading_completed"] != true {
+				return mediaFailed
+			}
+			path, _ := local["path"].(string)
+			nativePath = path
+			if err = c.mediaCopy(ctx, dst, path, max(integer(result["size"]), integer(file["size"])), limit); err != nil {
+				return err
+			}
 		}
 	}
 	// Deletion, a protection change or avatar replacement may race the copy.
