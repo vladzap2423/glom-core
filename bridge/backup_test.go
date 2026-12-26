@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -65,7 +66,12 @@ func TestEncryptedBackup(t *testing.T) {
 		t.Fatalf("overwrite export = %v", err)
 	}
 	info, err := os.Stat(archive)
-	if err != nil || info.Mode().Perm() != 0600 {
+	// FileMode on Windows represents the read-only attribute, not the NTFS ACL.
+	want := os.FileMode(0600)
+	if runtime.GOOS == "windows" {
+		want = 0666
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != want {
 		t.Fatalf("archive stat = %v, %v", info, err)
 	}
 

@@ -86,7 +86,9 @@ func TestStreamUploadBoundedAndValidated(t *testing.T) {
 	if _, err := c.uploadFile(ctx, types.EmptyJID, in, src, size, wa); !errors.Is(err, stopUpload) {
 		t.Fatal(err)
 	}
-	if _, err := src.temp.Stat(); !errors.Is(err, os.ErrClosed) {
+	// Stat can return ERROR_INVALID_HANDLE on Windows. A second Close must
+	// report ErrClosed everywhere, and a successful Close here is a leak.
+	if err := src.temp.Close(); !errors.Is(err, os.ErrClosed) {
 		t.Fatal("scratch left open")
 	}
 	if _, err := src.Stat(); err != nil {
