@@ -149,28 +149,61 @@ func (c *Client) mediaDownload(ctx context.Context, in obj, dst core.StreamFile,
 	if mediaSize(file) > limit {
 		return core.ErrMediaTooLarge
 	}
-	result, err := c.td.Do(ctx, "downloadFile", obj{"file_id": fileID, "priority": 16, "offset": 0, "limit": limit + 1, "synchronous": true})
-	if err != nil {
-		if ctx.Err() != nil {
-			cancelCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
-			defer cancel()
-			_, _ = c.td.Do(cancelCtx, "cancelDownloadFile", obj{"file_id": fileID, "only_if_pending": false})
+	hit := false
+	token := fingerprint(file)
+	var nativePath string
+	if c.cache != nil {
+		lock := &c.cache.files[fileID%int64(len(c.cache.files))]
+		lock.Lock()
+		defer lock.Unlock()
+		ref := str(in["id"])
+		if avatar {
+			ref = "avatar"
 		}
-		return err
+		if token != "" {
+			hit, err = c.cache.ReadStream(ctx, false, dst, dec(chatID), ref, token)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if dst.Truncate(0) != nil {
+					return errStorage
+				}
+				if _, err = dst.Seek(0, 0); err != nil {
+					return errStorage
+				}
+				hit = false
+			}
+		}
 	}
-	if integer(result["id"]) != fileID {
-		return notFound
-	}
-	local := object(result["local"])
-	if max(integer(result["size"]), integer(local["downloaded_size"])) > limit {
-		return core.ErrMediaTooLarge
-	}
-	if local["is_downloading_completed"] != true {
-		return mediaFailed
-	}
-	path, _ := local["path"].(string)
-	if err = c.mediaCopy(ctx, dst, path, max(integer(result["size"]), integer(file["size"])), limit); err != nil {
-		return err
+	if !hit {
+		if c.cache != nil {
+			defer func() { c.nativeCleanup(fileID, nativePath) }()
+		}
+		result, err := c.td.Do(ctx, "downloadFile", obj{"file_id": fileID, "priority": 16, "offset": 0, "limit": limit + 1, "synchronous": true})
+		if err != nil {
+			if ctx.Err() != nil {
+				cancelCtx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+				defer cancel()
+				_, _ = c.td.Do(cancelCtx, "cancelDownloadFile", obj{"file_id": fileID, "only_if_pending": false})
+			}
+			return err
+		}
+		if integer(result["id"]) != fileID {
+			return notFound
+		}
+		local := object(result["local"])
+		if max(integer(result["size"]), integer(local["downloaded_size"])) > limit {
+			return core.ErrMediaTooLarge
+		}
+		if local["is_downloading_completed"] != true {
+			return mediaFailed
+		}
+		path, _ := local["path"].(string)
+		nativePath = path
+		if err = c.mediaCopy(ctx, dst, path, max(integer(result["size"]), integer(file["size"])), limit); err != nil {
+			return err
+		}
 	}
 	// Deletion, a protection change or avatar replacement may race the copy.
 	current, room, err := c.mediaChat(ctx, in)
@@ -184,10 +217,10 @@ func (c *Client) mediaDownload(ctx context.Context, in obj, dst core.StreamFile,
 	if err != nil {
 		return err
 	}
-	if integer(fresh["id"]) != fileID || !c.authorized() {
+	if integer(fresh["id"]) != fileID || fingerprint(fresh) != token || !c.authorized() {
 		return notFound
 	}
-	return nil
+	return c.rememberMedia(ctx, room, in, avatar, fresh, dst, hit)
 }
 
 func (c *Client) mediaReference(ctx context.Context, in obj, chatID int64, chat obj, avatar bool) (obj, error) {
@@ -206,13 +239,16 @@ func (c *Client) mediaReference(ctx context.Context, in obj, chatID int64, chat 
 		if err != nil {
 			return nil, err
 		}
-		remaining, _ := message["self_destruct_in"].(float64)
 		if integer(message["id"]) != id || integer(message["chat_id"]) != chatID ||
-			message["self_destruct_type"] != nil || remaining > 0 || chat["has_protected_content"] == true ||
+			message["self_destruct_type"] != nil || expiring(message, "self_destruct_in") || chat["has_protected_content"] == true ||
 			message["can_be_saved"] == false || message["is_content_protected"] == true {
 			return nil, notFound
 		}
 		file, _ = mediaInfo(object(message["content"]))
+		if file != nil && expiring(message, "auto_delete_in") {
+			// Omit remote identifiers, opting out of both the journal and the cache.
+			file = obj{"id": file["id"], "size": file["size"], "expected_size": file["expected_size"]}
+		}
 	}
 	return file, nil
 }

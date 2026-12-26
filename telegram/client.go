@@ -75,6 +75,7 @@ type Client struct {
 	cancel                context.CancelFunc
 	store                 *history.Store
 	media                 mediaState
+	cache                 *localCache
 	mu                    sync.Mutex
 	authMu                sync.Mutex
 	prefsMu               sync.Mutex
@@ -120,6 +121,10 @@ func New(dir, slot string, key []byte, cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err = c.prepareCache(key); err != nil {
+		c.Close()
+		return nil, err
+	}
 	c.td, err = OpenTDJSON(cfg.Library, c.update)
 	if err != nil {
 		c.Close()
@@ -158,6 +163,9 @@ func (c *Client) Close() error {
 			err = c.td.Close()
 		}
 		c.worker.Wait()
+		if c.cache != nil {
+			err = errors.Join(err, c.cleanWorkspace())
+		}
 		err = errors.Join(err, c.store.Close())
 	})
 	return err
@@ -217,7 +225,12 @@ func (c *Client) update(event obj) {
 		if t != "updateNewMessage" {
 			c.confirm(id, event)
 		}
-	case "updateDeleteMessages", "updateMessageContent", "updateMessageEdited", "updateMessageInteractionInfo":
+	case "updateDeleteMessages", "updateMessageContent", "updateChatHasProtectedContent":
+		if c.cache != nil && id != 0 {
+			c.invalidate(id, event)
+		}
+		kind = core.Messages
+	case "updateMessageEdited", "updateMessageInteractionInfo":
 		kind = core.Messages
 	case "updateChatReadInbox", "updateChatReadOutbox":
 		kind = core.Read
@@ -279,6 +292,11 @@ func (c *Client) Call(op string, in obj) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, 90*time.Second)
 	defer cancel()
+	if c.cache != nil {
+		if err := c.verifyOwner(ctx); err != nil {
+			return nil, err
+		}
+	}
 	switch op {
 	case "outbox", "enqueue", "cancelQueued", "resolveQueued":
 		return c.queue(ctx, op, in)

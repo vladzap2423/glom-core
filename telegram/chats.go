@@ -246,6 +246,15 @@ func (c *Client) chats(ctx context.Context, in obj) (any, error) {
 				offset--
 				continue
 			}
+			if c.cache != nil {
+				var page []obj
+				if last := object(value["last_message"]); visible(last) {
+					page = []obj{last}
+				}
+				if _, err := c.projectPage(ctx, page, map[int64]obj{integer(value["id"]): value}, value); err != nil {
+					return nil, err
+				}
+			}
 			rows = append(rows, row)
 			if len(rows) == take {
 				break

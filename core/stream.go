@@ -27,3 +27,23 @@ type StreamProvider interface {
 	UploadStream(context.Context, map[string]any, StreamFile, int64) (any, error)
 	DownloadStream(context.Context, map[string]any, StreamFile) error
 }
+
+// ResumeSink holds a previously verified prefix on entry. Only checkpoint
+// bytes from the same immutable object. A reset discards the prefix on disk.
+type ResumeSink interface {
+	StreamFile
+	Prefix() (offset int64, tag string)
+	Checkpoint(tag string) error
+	ResetPrefix() error
+}
+
+// StreamOwner binds durable transfers to the signed-in identity, not just a slot.
+type StreamOwner interface {
+	StreamOwner(context.Context) (string, error)
+}
+
+// StreamRevision identifies the current downloadable attachment. An empty
+// revision opts out of durable storage, for example for expiring messages.
+type StreamRevision interface {
+	StreamRevision(context.Context, map[string]any) (string, error)
+}

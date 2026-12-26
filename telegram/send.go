@@ -125,18 +125,8 @@ func (c *Client) submit(ctx context.Context, method string, chat int64, args obj
 }
 
 func (c *Client) verifyOwner(ctx context.Context) error {
-	if !c.authorized() {
-		return unauthorized
-	}
-	me, err := c.td.Do(ctx, "getMe", nil)
-	if err != nil {
-		return err
-	}
-	id := integer(me["id"])
-	if id <= 0 {
-		return unauthorized
-	}
-	return c.store.BindOwner(dec(id))
+	_, err := c.StreamOwner(ctx)
+	return err
 }
 func (c *Client) queue(ctx context.Context, op string, in obj) (any, error) {
 	if err := c.verifyOwner(ctx); err != nil {

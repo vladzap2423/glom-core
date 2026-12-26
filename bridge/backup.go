@@ -11,11 +11,13 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"github.com/vladzap2423/pingvela-core/internal/mediacache"
 	"github.com/vladzap2423/pingvela-core/internal/sqlfile"
 	"strings"
 
@@ -34,7 +36,7 @@ var (
 
 func backupIdentity(source, slot string) (string, error) {
 	u, err := uuid.Parse(slot)
-	if err != nil || !strings.EqualFold(slot, u.String()) || (source != "MAX" && source != "WhatsApp") {
+	if err != nil || !strings.EqualFold(slot, u.String()) || (source != "MAX" && source != "WhatsApp" && source != "Telegram") {
 		return "", errors.New("INVALID_CONFIG")
 	}
 	return u.String(), nil
@@ -78,9 +80,13 @@ func historyKey(parent []byte, purpose, source, slot string) []byte {
 	return mac.Sum(nil)
 }
 
-func verifyBackupHistory(path, source, slot string, key []byte) error {
-	profileKey := historyKey(key, "pingvela/mobile/v1/", source, slot)
-	defer clear(profileKey)
+func verifyBackupHistory(path, source, slot string, key []byte, referenced map[string]bool) error {
+	// Telegram passes the profile key directly to history.Open.
+	profileKey := key
+	if source != "Telegram" {
+		profileKey = historyKey(key, "pingvela/mobile/v1/", source, slot)
+		defer clear(profileKey)
+	}
 	dbKey := historyKey(profileKey, "pingvela/history/v1/", source, slot)
 	defer clear(dbKey)
 	u := sqlfile.URL(filepath.Join(path, "messages.db"))
@@ -100,6 +106,55 @@ func verifyBackupHistory(path, source, slot string, key []byte) error {
 	var integrity string
 	if err := db.QueryRow("PRAGMA quick_check").Scan(&integrity); err != nil || integrity != "ok" {
 		return invalidBackup
+	}
+	if source == "Telegram" && referenced != nil {
+		// Limit memory to names actually present, even on a large profile.
+		media := filepath.Join(path, "media")
+		info, err := os.Lstat(media)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil || !info.IsDir() {
+			return backupStorage
+		}
+		names, err := os.ReadDir(media)
+		if err != nil || len(names) > maxBackupFiles {
+			return backupStorage
+		}
+		for _, name := range names {
+			if validBackupName("media/" + name.Name()) {
+				referenced[name.Name()] = false
+			}
+		}
+		if len(referenced) == 0 {
+			return nil
+		}
+		cache := mediacache.New(path, slot, source, key)
+		rows, err := db.Query("SELECT chat,id,payload FROM messages WHERE instr(payload,'\"_tgMedia\"')>0")
+		if err != nil {
+			return invalidBackup
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var chat, id string
+			var raw []byte
+			var ref struct {
+				Token string `json:"_tgMedia"`
+			}
+			if rows.Scan(&chat, &id, &raw) != nil || json.Unmarshal(raw, &ref) != nil {
+				return invalidBackup
+			}
+			if ref.Token == "" {
+				continue
+			}
+			name := cache.StreamName(chat, id, ref.Token)
+			if _, ok := referenced[name]; ok {
+				referenced[name] = true
+			}
+		}
+		if rows.Err() != nil {
+			return invalidBackup
+		}
 	}
 	return nil
 }
@@ -128,7 +183,8 @@ func ExportBackup(source, dir, slot, file string, key, backupKey []byte) error {
 			return backupStorage
 		}
 	}
-	if err := verifyBackupHistory(path, source, slot, key); err != nil {
+	referenced := map[string]bool{}
+	if err := verifyBackupHistory(path, source, slot, key, referenced); err != nil {
 		return err
 	}
 
@@ -177,8 +233,12 @@ func ExportBackup(source, dir, slot, file string, key, backupKey []byte) error {
 				return backupStorage
 			}
 			relative, err := filepath.Rel(path, file)
+			relative = filepath.ToSlash(relative)
 			if err != nil || !validBackupName(relative) {
 				return backupStorage
+			}
+			if source == "Telegram" && name == "media" && !referenced[entry.Name()] {
+				return nil
 			}
 			fileCount++
 			if fileCount > maxBackupFiles {
@@ -253,7 +313,7 @@ func RestoreBackup(source, dir, slot, file string, key, backupKey []byte) error 
 		return err
 	}
 	defer clear(original)
-	if err := verifyBackupHistory(stage, source, slot, key); err != nil {
+	if err := verifyBackupHistory(stage, source, slot, key, nil); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(stage, ".restored"), nil, 0600); err != nil {

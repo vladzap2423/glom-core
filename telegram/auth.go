@@ -96,8 +96,17 @@ func (c *Client) auth(in obj) (any, error) {
 		c.mu.Lock()
 		c.authState = "authorizationStateLoggingOut"
 		c.mu.Unlock()
+		if c.cache != nil {
+			c.cache.mirror.Lock()
+			defer c.cache.mirror.Unlock()
+		}
 		if err := c.store.Clear(); err != nil {
 			return nil, err
+		}
+		if c.cache != nil {
+			if err := c.cache.Purge(); err != nil {
+				return nil, errStorage
+			}
 		}
 		return obj{"source": source, "wait": true}, nil
 	case "", "begin", "answer", "poll", "state":

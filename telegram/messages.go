@@ -174,7 +174,7 @@ func (c *Client) messages(ctx context.Context, id int64, in obj) (any, error) {
 				messages = append(messages, msg)
 			}
 		}
-		return c.rows(ctx, messages, rooms, false), nil
+		return c.projectPage(ctx, messages, rooms, chat)
 	}
 	// A TDLib page may contain just the boundary or a single new row. Never
 	// scan unbounded history in a single UI call, even for sparse filters.
@@ -228,7 +228,7 @@ func (c *Client) messages(ctx context.Context, id int64, in obj) (any, error) {
 			break
 		}
 	}
-	return c.rows(ctx, messages, rooms, false), nil
+	return c.projectPage(ctx, messages, rooms, chat)
 }
 func (c *Client) search(ctx context.Context, in obj) (any, error) {
 	q := strings.TrimSpace(str(in["query"]))

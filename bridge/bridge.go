@@ -29,7 +29,7 @@ type Client struct {
 var openSlots sync.Map
 
 func Open(source, dir, slot string, key []byte) (*Client, error) {
-	if source != "MAX" && source != "WhatsApp" {
+	if source != "MAX" && source != "WhatsApp" && source != "Telegram" {
 		return nil, errors.New("INVALID_CONFIG")
 	}
 	return openProfile(source, dir, slot, key, nil)
@@ -78,10 +78,15 @@ func openProfile(source, dir, slot string, key []byte, tg *telegram.Config) (*Cl
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("pingvela/mobile/v1/" + source + "/" + slot))
 	var p core.Provider
-	if tg != nil {
-		if restored {
+	if source == "Telegram" {
+		switch {
+		case restored && tg == nil:
+			p, e = telegram.NewRestored(path, slot, key)
+		case restored:
 			e = errors.New("RESTORED_READ_ONLY")
-		} else {
+		case tg == nil:
+			e = errors.New("INVALID_CONFIG")
+		default:
 			p, e = telegram.New(path, slot, key, *tg)
 		}
 	} else {
@@ -90,12 +95,18 @@ func openProfile(source, dir, slot string, key []byte, tg *telegram.Config) (*Cl
 	if e != nil {
 		lock.Close()
 		openSlots.Delete(path)
-		if tg != nil {
+		if source == "Telegram" {
 			return nil, e
 		}
 		return nil, errors.New("OPEN_FAILED")
 	}
-	streams, e := transfer.New(p, core.Scope{Source: source, Slot: slot}, path)
+	var streams *transfer.Manager
+	scope := core.Scope{Source: source, Slot: slot}
+	if restored {
+		streams, e = transfer.New(p, scope, path)
+	} else {
+		streams, e = transfer.NewPersistent(p, scope, path, key)
+	}
 	if e != nil {
 		p.Close()
 		lock.Close()

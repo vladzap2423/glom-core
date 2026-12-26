@@ -37,7 +37,7 @@ func (s *Session) Call(op, inputJSON string) (string, error) {
 	}
 	if s.archive {
 		switch op {
-		case "chats", "messages", "status", "outbox", "changes", "search", "draft", "download", "capabilities":
+		case "chats", "messages", "status", "outbox", "changes", "search", "draft", "download", "capabilities", "downloadStart", "downloadChunk", "transferStatus", "transferClose", "transferCancel":
 		default:
 			return "", errors.New("RESTORED_READ_ONLY")
 		}
@@ -45,7 +45,7 @@ func (s *Session) Call(op, inputJSON string) (string, error) {
 	var in map[string]any
 	limit := 34 << 20
 	switch op {
-	case "uploadStart", "downloadStart", "downloadChunk", "uploadFinish", "transferCancel", "transferStatus", "transferClose":
+	case "transferList", "transferResume", "uploadStart", "downloadStart", "downloadChunk", "uploadFinish", "transferCancel", "transferStatus", "transferClose":
 		limit = 64 << 10
 	case "uploadChunk":
 		limit = ChunkSize * 2

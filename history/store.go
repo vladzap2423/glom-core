@@ -149,7 +149,7 @@ func number(v any, d int64) int64 {
 }
 
 const upsertMessage = `insert into messages(chat,id,t,author,body,folded,payload) values(?,?,?,?,?,?,?)
- on conflict(chat,id) do update set author=excluded.author,body=excluded.body,folded=excluded.folded,payload=excluded.payload
+ on conflict(chat,id) do update set t=case when messages.t=0 then excluded.t else messages.t end,author=excluded.author,body=excluded.body,folded=excluded.folded,payload=excluded.payload
  where payload<>excluded.payload`
 
 func (s *Store) Put(chat string, m map[string]any) error {
@@ -439,6 +439,15 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 				m["source"] = s.source
 				m["title"] = title
 			} else {
+				if s.source == "Telegram" {
+					m["outgoing"] = extra["outgoing"] == true || extra["_own"] == true
+					if m["outgoing"] == true {
+						switch state := str(extra["delivery"]); state {
+						case "accepted", "pending", "failed", "read":
+							m["delivery"] = state
+						}
+					}
+				}
 				if extra["_own"] == true {
 					switch state := str(extra["_delivery"]); state {
 					case "accepted", "delivered_some", "delivered", "read_some", "read":

@@ -26,10 +26,11 @@ const (
 )
 
 type Cache struct {
-	mu      sync.Mutex
-	dir     string
-	nameKey []byte
-	aead    cipher.AEAD
+	mu        sync.Mutex
+	dir       string
+	nameKey   []byte
+	streamKey []byte
+	aead      cipher.AEAD
 }
 
 func New(dir, slot, source string, key []byte) *Cache {
@@ -46,7 +47,7 @@ func New(dir, slot, source string, key []byte) *Cache {
 	if err != nil {
 		return nil
 	}
-	return &Cache{dir: filepath.Join(dir, "media"), nameKey: derive("filename"), aead: aead}
+	return &Cache{dir: filepath.Join(dir, "media"), nameKey: derive("filename"), streamKey: derive("stream"), aead: aead}
 }
 
 func (c *Cache) identity(parts []string) (string, []byte) {
@@ -118,7 +119,12 @@ func (c *Cache) Write(data []byte, parts ...string) {
 	clear := binary.BigEndian.AppendUint64(make([]byte, 0, len(data)+8), uint64(time.Now().Unix()))
 	clear = append(clear, data...)
 	sealed := c.aead.Seal(nonce, nonce, clear, aad)
-	if !c.makeRoom(path, int64(len(sealed))) {
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if !makeRoom(root, filepath.Base(path), "", int64(len(sealed))) {
 		return
 	}
 	f, err := os.CreateTemp(c.dir, ".media-")
@@ -133,19 +139,23 @@ func (c *Cache) Write(data []byte, parts ...string) {
 	}
 }
 
-func (c *Cache) makeRoom(replacement string, incoming int64) bool {
-	entries, err := os.ReadDir(c.dir)
+func makeRoom(root *os.Root, replacement, staging string, incoming int64) bool {
+	dir, err := root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
 	if err != nil {
 		return false
 	}
 	var files []os.FileInfo
 	total := incoming
 	for _, entry := range entries {
-		path := filepath.Join(c.dir, entry.Name())
-		if path == replacement {
+		if entry.Name() == replacement || entry.Name() == staging {
 			continue
 		}
-		info, err := entry.Info()
+		info, err := root.Lstat(entry.Name())
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
@@ -153,9 +163,10 @@ func (c *Cache) makeRoom(replacement string, incoming int64) bool {
 		total += info.Size()
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].ModTime().Before(files[j].ModTime()) })
-	for len(files) >= maxEntries || total > maxBytes {
+	// A full-size stream may consume the entire budget plus its AEAD framing.
+	for len(files) >= maxEntries || total > max(int64(maxBytes), incoming) {
 		oldest := files[0]
-		if os.Remove(filepath.Join(c.dir, oldest.Name())) != nil {
+		if root.Remove(oldest.Name()) != nil {
 			return false
 		}
 		total -= oldest.Size()

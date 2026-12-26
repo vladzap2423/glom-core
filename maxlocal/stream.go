@@ -82,15 +82,14 @@ func (c *Client) DownloadStream(parent context.Context, in map[string]any, dst c
 	if err != nil {
 		return err
 	}
-	if err := dst.Truncate(0); err != nil {
-		return err
-	}
-	if _, err := dst.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 	client, account, w := c.assetClient(streamHTTP), c.session.Account, c.w
 	c.mu.Unlock()
-	err = transferAsset(ctx, client, http.MethodGet, raw, nil, 0, nil, dst, core.StreamLimit)
+	sink, resumable := dst.(core.ResumeSink)
+	if resumable {
+		err = resumeAsset(ctx, client, raw, sink, resumeKey(account, r))
+	} else {
+		err = freshAsset(ctx, client, raw, dst)
+	}
 	c.mu.Lock()
 	if err == nil {
 		err = c.checkTransfer(ctx, w, account)
@@ -98,10 +97,22 @@ func (c *Client) DownloadStream(parent context.Context, in map[string]any, dst c
 	if err == nil {
 		err = c.checkReference(r)
 	}
-	if err != nil {
+	if err != nil && !resumable {
+		c.mu.Unlock()
 		_ = dst.Truncate(0)
+		c.mu.Lock()
 	}
 	return err
+}
+
+func freshAsset(ctx context.Context, client *http.Client, raw string, dst core.StreamFile) error {
+	if err := dst.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := dst.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return transferAsset(ctx, client, http.MethodGet, raw, nil, 0, nil, dst, core.StreamLimit)
 }
 
 func (c *Client) checkTransfer(ctx context.Context, w *wire, account string) error {

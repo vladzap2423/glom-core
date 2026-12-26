@@ -99,7 +99,7 @@ func serve(r io.Reader, w io.Writer, key []byte, open func(string, string, strin
 			}
 			var opened caller
 			var err error
-			if req.Source == "Telegram" {
+			if req.Source == "Telegram" && (req.TDLibPath != "" || req.APIID != 0 || req.APIHash != "") {
 				opened, err = bridge.OpenTelegram(req.Dir, req.Slot, key, req.TDLibPath, req.APIID, req.APIHash)
 				req.APIHash = ""
 			} else {
@@ -156,6 +156,10 @@ func main() {
 	key := make([]byte, 32)
 	defer clear(key)
 	if _, err := io.ReadFull(reader, key); err != nil {
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--backup" {
+		backupCommand(reader, protocol, key)
 		return
 	}
 	serve(reader, protocol, key, func(s, d, u string, k []byte) (caller, error) { return bridge.Open(s, d, u, k) })
