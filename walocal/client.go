@@ -13,7 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"github.com/vladzap2423/pingvela-core/internal/sqlfile"
+	"github.com/vladzap2423/glom-core/internal/sqlfile"
 	"sync"
 	"time"
 
@@ -23,8 +23,8 @@ import (
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/mediacache"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/mediacache"
 )
 
 const source = "WhatsApp"

@@ -1,4 +1,4 @@
-// Package core supplies PingVela's provider-independent, per-account change feed.
+// Package core supplies Glom's provider-independent, per-account change feed.
 // It has no dependency on a network, database, UI toolkit or messenger SDK.
 package core
 

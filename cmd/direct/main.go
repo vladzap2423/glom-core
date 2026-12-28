@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/vladzap2423/pingvela-core/bridge"
+	"github.com/vladzap2423/glom-core/bridge"
 )
 
 type request struct {

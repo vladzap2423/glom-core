@@ -11,9 +11,9 @@ import (
 )
 
 func TestTDNativeBeforeCredentials(t *testing.T) {
-	path := os.Getenv("PINGVELA_TDLIB_PATH")
+	path := os.Getenv("GLOM_TDLIB_PATH")
 	if path == "" {
-		t.Skip("set PINGVELA_TDLIB_PATH for a credential-free check")
+		t.Skip("set GLOM_TDLIB_PATH for a credential-free check")
 	}
 	client, err := OpenTDJSON(path, nil)
 	if err != nil {

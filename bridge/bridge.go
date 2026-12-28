@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/sqlfile"
-	"github.com/vladzap2423/pingvela-core/internal/transfer"
-	"github.com/vladzap2423/pingvela-core/telegram"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/sqlfile"
+	"github.com/vladzap2423/glom-core/internal/transfer"
+	"github.com/vladzap2423/glom-core/telegram"
 )
 
 type Client struct {

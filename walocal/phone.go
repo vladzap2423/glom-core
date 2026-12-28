@@ -8,7 +8,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
-	"github.com/vladzap2423/pingvela-core/internal/phone"
+	"github.com/vladzap2423/glom-core/internal/phone"
 )
 
 var validLinkCode = regexp.MustCompile(`^[123456789ABCDEFGHJKLMNPQRSTVWXYZ]{4}-[123456789ABCDEFGHJKLMNPQRSTVWXYZ]{4}$`)
@@ -125,7 +125,7 @@ func phoneNote(code string) string {
 	case "WA_CONNECT":
 		return "Соединение с WhatsApp не установлено или прервано."
 	case "WA_OUTDATED":
-		return "WhatsApp требует обновления клиента PingVela."
+		return "WhatsApp требует обновления клиента Glom."
 	case "PAIRING_EXPIRED":
 		return "Код привязки истёк. Запросите новый код."
 	case "WA_RESPONSE":

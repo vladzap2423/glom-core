@@ -7,7 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
-	"github.com/vladzap2423/pingvela-core/internal/contact"
+	"github.com/vladzap2423/glom-core/internal/contact"
 )
 
 func (c *Client) contactAction(ctx context.Context, op string, input contact.Result) contact.Result {

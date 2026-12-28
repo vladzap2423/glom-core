@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 var unconfirmed = errors.New("SEND_UNCONFIRMED")

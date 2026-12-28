@@ -2,7 +2,7 @@ package maxlocal
 
 import (
 	"errors"
-	"github.com/vladzap2423/pingvela-core/internal/contact"
+	"github.com/vladzap2423/glom-core/internal/contact"
 	"strings"
 )
 

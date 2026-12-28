@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/mediacache"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/mediacache"
 )
 
 var errStorage = errors.New("STORAGE_ERROR")
@@ -20,7 +20,7 @@ var errStorage = errors.New("STORAGE_ERROR")
 // workspace separate from the encrypted cache and from pre-existing libraries.
 // Only a marked directory under a locked Direct profile belongs to this code.
 const workDir = ".pv-td-work-v1"
-const ownerMarker = ".pingvela-transient"
+const ownerMarker = ".glom-transient"
 
 type localCache struct {
 	*mediacache.Cache

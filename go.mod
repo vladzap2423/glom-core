@@ -1,4 +1,4 @@
-module github.com/vladzap2423/pingvela-core
+module github.com/vladzap2423/glom-core
 
 go 1.27.0
 

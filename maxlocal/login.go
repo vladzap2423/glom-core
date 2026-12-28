@@ -3,7 +3,7 @@ package maxlocal
 import (
 	"errors"
 
-	"github.com/vladzap2423/pingvela-core/internal/phone"
+	"github.com/vladzap2423/glom-core/internal/phone"
 )
 
 func profilePhone(result fields) string {

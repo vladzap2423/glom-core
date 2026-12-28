@@ -3,8 +3,8 @@ package walocal
 import (
 	"context"
 	"go.mau.fi/whatsmeow/types"
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/contact"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/contact"
 	"testing"
 )
 

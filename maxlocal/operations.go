@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/vladzap2423/pingvela-core/internal/phone"
+	"github.com/vladzap2423/glom-core/internal/phone"
 )
 
 var commands = []string{"edit", "deleteMessage", "forward", "pin"}

@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/vladzap2423/pingvela-core/internal/phone"
+	"github.com/vladzap2423/glom-core/internal/phone"
 )
 
 func (c *Client) cancelUnpaired() {

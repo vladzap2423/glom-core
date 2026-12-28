@@ -1,6 +1,6 @@
 package bridge
 
-import "github.com/vladzap2423/pingvela-core/internal/voice"
+import "github.com/vladzap2423/glom-core/internal/voice"
 
 // EncodeVoice accepts mono 48 kHz PCM16LE, limited to 90 seconds.
 func EncodeVoice(pcm []byte) ([]byte, error) { return voice.Encode(pcm) }

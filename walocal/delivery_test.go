@@ -7,7 +7,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
-	"github.com/vladzap2423/pingvela-core/history"
+	"github.com/vladzap2423/glom-core/history"
 	"testing"
 	"time"
 )

@@ -14,8 +14,8 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/mediacache"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/mediacache"
 )
 
 func TestRestoredMediaOffline(t *testing.T) {

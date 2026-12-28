@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 // These subprocess tests exit without Manager.Close, so the next process sees

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/vladzap2423/pingvela-core/history"
+	"github.com/vladzap2423/glom-core/history"
 )
 
 func TestOfflineOutboxBridgeLifecycle(t *testing.T) {

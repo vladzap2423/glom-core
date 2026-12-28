@@ -14,8 +14,8 @@ import (
 	"time"
 
 	_ "github.com/mutecomm/go-sqlcipher/v4"
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/sqlfile"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/sqlfile"
 )
 
 // The journal is independent of messages.db and intentionally excluded from

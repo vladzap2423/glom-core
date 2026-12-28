@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/mediacache"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/mediacache"
 )
 
 func TestTelegramBackupOffline(t *testing.T) {

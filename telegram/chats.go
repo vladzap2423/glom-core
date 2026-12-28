@@ -8,7 +8,7 @@ import (
 	"sync"
 	"unicode"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 func (c *Client) getChat(ctx context.Context, id int64) (obj, error) {
@@ -32,10 +32,13 @@ func localData(chat obj) (obj, obj) {
 	if json.Unmarshal([]byte(str(chat["client_data"])), &data) != nil || data == nil {
 		data = obj{}
 	}
-	p := object(data["pingvela"])
+	p := object(data["glom"])
+	if _, ok := data["glom"]; !ok {
+		p = object(data["pingvela"])
+	}
 	if p == nil {
 		p = obj{}
-		data["pingvela"] = p
+		data["glom"] = p
 	}
 	return data, p
 }

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 // The URL returned by downloadURL may rotate. Scope the validator to the

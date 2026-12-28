@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 const pageSize = 64 << 10

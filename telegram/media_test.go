@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/transfer"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/transfer"
 )
 
 type mediaTransport func(context.Context, string, obj) (obj, error)

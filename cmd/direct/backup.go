@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"io"
 
-	"github.com/vladzap2423/pingvela-core/bridge"
+	"github.com/vladzap2423/glom-core/bridge"
 )
 
 // One-shot pipe, distinct from an open profile. No secrets in command-line

@@ -15,8 +15,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/transfer"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/transfer"
 )
 
 var _ core.StreamProvider = (*Client)(nil)

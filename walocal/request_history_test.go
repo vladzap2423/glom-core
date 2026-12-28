@@ -9,7 +9,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
-	"github.com/vladzap2423/pingvela-core/history"
+	"github.com/vladzap2423/glom-core/history"
 )
 
 type recordingPeer struct {

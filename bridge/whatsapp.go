@@ -1,10 +1,10 @@
-//go:build !pingvela_no_whatsapp
+//go:build !glom_no_whatsapp
 
 package bridge
 
 import (
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/walocal"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/walocal"
 )
 
 const hasWhatsApp = true

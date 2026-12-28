@@ -3,7 +3,7 @@ package history
 import (
 	"errors"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 // Signal lets a provider with its own native history use the same cursor as

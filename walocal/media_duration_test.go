@@ -3,8 +3,8 @@ package walocal
 import (
 	"testing"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/internal/voice"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/internal/voice"
 )
 
 func TestVoiceUploadMetadata(t *testing.T) {

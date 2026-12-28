@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/mediacache"
-	"github.com/vladzap2423/pingvela-core/internal/transfer"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/mediacache"
+	"github.com/vladzap2423/glom-core/internal/transfer"
 )
 
 // archive deliberately has no TDLib client, credentials or outbox worker.

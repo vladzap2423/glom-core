@@ -27,7 +27,7 @@ func Ogg(packets [][]byte, samples int, preSkip int) ([]byte, error) {
 
 	head := []byte("OpusHead\x01\x01\x00\x00\x80\xbb\x00\x00\x00\x00\x00")
 	binary.LittleEndian.PutUint16(head[10:], uint16(preSkip))
-	tags := []byte("OpusTags\x08\x00\x00\x00PingVela\x00\x00\x00\x00")
+	tags := []byte("OpusTags\x08\x00\x00\x00Glom SDK\x00\x00\x00\x00")
 
 	size := pageSize(len(head)) + pageSize(len(tags))
 	for _, packet := range packets {

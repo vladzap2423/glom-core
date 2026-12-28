@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/history"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/history"
 )
 
 const source = "Telegram"
@@ -148,7 +148,7 @@ func (c *Client) initialize(cfg Config, key []byte) error {
 	_, err = c.td.Do(c.ctx, "setTdlibParameters", obj{
 		"database_directory": filepath.Join(c.dir, "database"), "files_directory": c.files, "database_encryption_key": base64.StdEncoding.EncodeToString(key),
 		"use_file_database": true, "use_chat_info_database": true, "use_message_database": true, "use_secret_chats": false,
-		"api_id": cfg.APIID, "api_hash": cfg.APIHash, "system_language_code": "ru", "device_model": "PingVela", "system_version": runtime.GOOS, "application_version": "1.0.0-dev"})
+		"api_id": cfg.APIID, "api_hash": cfg.APIHash, "system_language_code": "ru", "device_model": "Glom", "system_version": runtime.GOOS, "application_version": "1.0.0-dev"})
 	if err != nil {
 		return err
 	}

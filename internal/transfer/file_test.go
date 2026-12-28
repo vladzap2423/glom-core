@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/vladzap2423/pingvela-core/core"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 func TestScratchReadWriteSeekTruncate(t *testing.T) {

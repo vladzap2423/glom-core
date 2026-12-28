@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vladzap2423/pingvela-core/history"
+	"github.com/vladzap2423/glom-core/history"
 )
 
 func TestEncryptedBackup(t *testing.T) {

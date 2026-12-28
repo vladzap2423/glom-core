@@ -7,7 +7,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 
-	"github.com/vladzap2423/pingvela-core/internal/phone"
+	"github.com/vladzap2423/glom-core/internal/phone"
 )
 
 func (c *Client) getState() (obj, error) {

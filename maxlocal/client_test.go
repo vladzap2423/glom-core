@@ -11,9 +11,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"github.com/vladzap2423/pingvela-core/core"
-	"github.com/vladzap2423/pingvela-core/history"
-	"github.com/vladzap2423/pingvela-core/internal/voice"
+	"github.com/vladzap2423/glom-core/core"
+	"github.com/vladzap2423/glom-core/history"
+	"github.com/vladzap2423/glom-core/internal/voice"
 	"strings"
 	"sync"
 	"testing"
@@ -436,7 +436,7 @@ func TestAssetURLRefusesUntrustedOrigins(t *testing.T) {
 }
 
 func TestLiveFreshQR(t *testing.T) {
-	if os.Getenv("PINGVELA_TEST_MAX_LIVE_QR") != "1" {
+	if os.Getenv("GLOM_TEST_MAX_LIVE_QR") != "1" {
 		t.Skip("Fresh MAX QR smoke test is opt-in")
 	}
 	client, err := New(t.TempDir(), "live-qr", bytes.Repeat([]byte{22}, 32))

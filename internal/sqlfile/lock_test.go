@@ -10,7 +10,7 @@ import (
 )
 
 func TestLockProfileAcrossProcesses(t *testing.T) {
-	const childDir = "PINGVELA_TEST_LOCK_DIR"
+	const childDir = "GLOM_TEST_LOCK_DIR"
 	if path := os.Getenv(childDir); path != "" {
 		if f, err := LockProfile(path); !errors.Is(err, ErrBusy) {
 			if f != nil {

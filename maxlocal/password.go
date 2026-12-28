@@ -30,7 +30,7 @@ func (c *Client) passwordFailure(code string) fields {
 		note = "Не удалось завершить подключение к MAX. Попробуйте позже."
 		switch {
 		case strings.Contains(code, "_DECODE"), strings.HasSuffix(code, "_PACKED"), strings.HasSuffix(code, "_FRAME"), strings.HasSuffix(code, "_MISMATCH"):
-			note = "PingVela не удалось разобрать ответ MAX. Сохраните код ошибки."
+			note = "Glom не удалось разобрать ответ MAX. Сохраните код ошибки."
 		case strings.HasSuffix(code, "_SIZE"), strings.HasSuffix(code, "_QUEUE"):
 			note = "Объём данных при входе в MAX превысил лимит приложения."
 		case strings.HasSuffix(code, "_TIMEOUT"):
