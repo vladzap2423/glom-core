@@ -2,6 +2,7 @@ package walocal
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -87,6 +88,39 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 	if op == "accountPhone" {
 		return c.accountPhone(), nil
 	}
+	if key := str(input["peerKey"]); key != "" {
+		jid, err := c.destination(input)
+		if err != nil {
+			return nil, err
+		}
+		peer := c.peerAddress(jid)
+		if peer.IsEmpty() || key != c.history.Key(peer.String()) {
+			return nil, errors.New("CHANGED_CHAT")
+		}
+		if op == "messages" {
+			return c.history.WhatsAppMessages(input, c.names(true), peer.String())
+		}
+		// Address operations on existing messages to their original conversation.
+		var id string
+		switch op {
+		case "react", "download":
+			id = str(input["id"])
+		case "command":
+			req, _ := input["request"].(map[string]any)
+			id = str(req["id"])
+		case "send", "upload":
+			id = str(input["reply"])
+		case "requestHistory":
+			id = str(input["lastId"])
+		}
+		if id != "" {
+			if _, err := c.stored(jid, id); errors.Is(err, sql.ErrNoRows) {
+				if _, err := c.stored(peer, id); err == nil {
+					input["key"] = key
+				}
+			}
+		}
+	}
 	switch op {
 	case "outbox", "enqueue", "cancelQueued", "resolveQueued":
 		if c.restored && op != "outbox" {
@@ -99,7 +133,15 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 		}
 		return c.history.Outbox(op, input)
 	case "chats", "search":
-		return c.history.CallWithNames(op, input, c.names(op != "chats"))
+		rows, err := c.history.CallWithNames(op, input, c.names(op != "chats"))
+		if err == nil && op == "chats" && input["pairAddresses"] == true {
+			for _, row := range rows.([]map[string]any) {
+				if peer := c.peerAddress(personalJID(str(row["id"]))); !peer.IsEmpty() {
+					row["peerKey"] = c.history.Key(peer.String())
+				}
+			}
+		}
+		return rows, err
 	case "changes":
 		return c.history.Call(op, input)
 	case "messages", "draft", "saveDraft", "setLocalName", "capabilities":

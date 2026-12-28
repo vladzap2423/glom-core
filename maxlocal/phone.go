@@ -2,8 +2,11 @@ package maxlocal
 
 import (
 	"errors"
+	"maps"
 	"net/url"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/vladzap2423/glom-core/internal/phone"
 )
@@ -24,6 +27,7 @@ func (c *Client) cancelUnpaired() {
 // messages can contain phone numbers or other private challenge data.
 func phoneFailure(code string) fields {
 	note := map[string]string{
+		"MAX_WAIT":           "Дождитесь окончания таймера перед повторным запросом.",
 		"MAX_NUMBER":         "Проверьте номер и код страны.",
 		"MAX_STORAGE":        "Не удалось подготовить локальный профиль. Проверьте свободное место.",
 		"MAX_CONNECT":        "Не удалось установить соединение с MAX. Проверьте доступ к сети.",
@@ -85,9 +89,12 @@ func (c *Client) beginPhone(raw string) fields {
 	if err != nil {
 		return phoneFailure("MAX_NUMBER")
 	}
-	// A repeated UI submission must not request another SMS. Changing the
-	// number or explicitly resending requires cancelling this challenge first.
+	// Duplicate submissions must not request another code or drop the timer.
+	// Changing the number requires cancelling. Only answer can request a resend.
 	if c.flow.phone {
+		if c.flow.smsToken != "" {
+			return c.codeState()
+		}
 		return c.state
 	}
 	c.cancelUnpaired()
@@ -143,33 +150,103 @@ func (c *Client) finishVerification(proof string) fields {
 	numberToVerify := c.flow.verifyPhone
 	c.flow = loginFlow{}
 	c.state = fields{"source": source}
-	result, err := c.w.invoke(c.ctx, 17, fields{"phone": numberToVerify, "type": "START_AUTH", "language": "ru", "captchaToken": proof})
+	return c.requestCode(numberToVerify, proof, false)
+}
+
+// Keep the original authentication attempt until MAX accepts a replacement.
+// The server owns the number and token for this flow. A resend must never
+// take a new number from the caller or replay the interactive verification.
+func (c *Client) requestCode(phoneNumber, proof string, resend bool) fields {
+	body := fields{"phone": phoneNumber, "language": "ru"}
+	if resend {
+		body["type"] = "RESEND"
+		// An interrupted call may already have reached the provider.
+		c.flow.resendAt = time.Now().Add(c.flow.resendDelay)
+	} else {
+		body["type"], body["captchaToken"] = "START_AUTH", proof
+	}
+	result, err := c.w.invoke(c.ctx, 17, body)
+	problem := ""
 	if err != nil {
-		c.cancelUnpaired()
 		var reject apiError
 		if errors.As(err, &reject) {
-			return phoneFailure(rejectionCode(reject))
+			problem = rejectionCode(reject)
+		} else {
+			problem = "MAX_INTERRUPTED"
 		}
-		return phoneFailure("MAX_INTERRUPTED")
+	} else if result["error"] != nil && result["error"] != "" {
+		problem = rejectionCode(apiError{code: text(result["error"])})
+	} else if !c.acceptCodeRequest(phoneNumber, result, resend) {
+		problem = "MAX_RESPONSE"
 	}
-	if code := text(result["error"]); code != "" {
-		c.cancelUnpaired()
-		return phoneFailure(rejectionCode(apiError{code: code}))
+	if problem == "" {
+		return c.codeState()
 	}
+	if resend {
+		if problem == "MAX_LIMIT" {
+			c.state = maps.Clone(c.state)
+			c.state["requestCountLeft"] = 0
+		}
+		return c.codeFailure(problem)
+	}
+	c.cancelUnpaired()
+	return phoneFailure(problem)
+}
+
+// Providers have returned both seconds and milliseconds. Keep a conservative
+// minimum when no useful timer is supplied. Never shorten the longest wait.
+func resendDelay(result fields) time.Duration {
+	delay := time.Minute
+	for _, key := range []string{"requestMaxDuration", "altActionDuration"} {
+		n, ok := number(result[key])
+		if !ok || n <= 0 {
+			continue
+		}
+		if n < 1000 {
+			n *= 1000
+		}
+		delay = max(delay, time.Duration(min(n, int64(86400000)))*time.Millisecond)
+	}
+	return delay
+}
+
+func (c *Client) acceptCodeRequest(phoneNumber string, result fields, resend bool) bool {
 	token := text(result["token"])
-	if token == "" || len(token) > 4096 {
-		c.cancelUnpaired()
-		return phoneFailure("MAX_RESPONSE")
+	if token == "" || len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return false
 	}
-	c.flow = loginFlow{phone: true, smsToken: token}
-	if length, ok := number(result["codeLength"]); ok && length >= 1 && length <= 16 {
-		c.flow.codeLength = int(length)
+	length, ok := number(result["codeLength"])
+	if !ok || length < 1 || length > 16 {
+		return false
 	}
-	c.state = fields{
-		"source": source, "step": "max-code",
+	state := fields{
+		"source": source, "step": "max-code", "codeLength": length, "resent": resend,
 		"fields": []fields{{"id": "code", "label": "Код подтверждения"}},
 	}
-	return c.state
+	if n, known := number(result["requestCountLeft"]); known && n >= 0 && n <= 10000 {
+		state["requestCountLeft"] = n
+	} else if previous, known := number(c.state["requestCountLeft"]); resend && known {
+		state["requestCountLeft"] = max(int64(0), previous-1)
+	}
+	delay := resendDelay(result)
+	c.flow = loginFlow{phone: true, smsToken: token, codePhone: phoneNumber, codeLength: int(length),
+		resendDelay: delay, resendAt: time.Now().Add(delay)}
+	c.state = state
+	return true
+}
+
+func (c *Client) codeState() fields {
+	s := maps.Clone(c.state)
+	s["retryAfterMs"] = max(int64(0), time.Until(c.flow.resendAt).Milliseconds())
+	return s
+}
+
+func (c *Client) codeFailure(code string) fields {
+	s := c.codeState()
+	s["error"], s["note"] = code, phoneFailure(code)["note"]
+	return s
 }
 
 func (c *Client) answerCode(code string) error {

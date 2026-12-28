@@ -234,6 +234,19 @@ func (s *Store) Call(op string, in map[string]any) (any, error) {
 // Resolve aliases from a separate account contact store at read time. The
 // callback must not re-enter this store while the SQLite cursor is open.
 func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string, string) string) (any, error) {
+	return s.query(op, in, resolve, "")
+}
+
+// WhatsAppMessages reads both verified addresses without rewriting stored chat IDs.
+// The shared seq cursor orders simultaneous deliveries across the two histories.
+func (s *Store) WhatsAppMessages(in map[string]any, resolve func(string, string) string, peer string) (any, error) {
+	if s.source != "WhatsApp" || peer == "" {
+		return nil, invalid
+	}
+	return s.query("messages", in, resolve, peer)
+}
+
+func (s *Store) query(op string, in map[string]any, resolve func(string, string) string, peer string) (any, error) {
 	if op == "changes" {
 		return s.Watch(context.Background(), in)
 	}
@@ -265,7 +278,9 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 				args = append(args, id)
 			}
 		}
-		rows, e := s.db.Query(`select c.id,c.title,n.name,c.unread,m.id,m.t,substr(m.body,1,180),
+		rows, e := s.db.Query(`select c.id,c.title,n.name,c.unread,m.id,m.t,substr(m.body,1,180),m.seq,
+        case when trim(m.body, char(9,10,13,32))='' or m.body like '［%］' or m.body='[Сообщение]'
+             then m.payload end,
         case when ?='' then 1 else exists(select 1 from messages h where h.chat=c.id and instr(h.folded,?)) end
         from chats c left join local_names n on n.chat=c.id left join messages m on m.seq=(select seq from messages where chat=c.id order by t desc,seq desc limit 1) where (?=0 or c.unread>0)`+filter+" order by m.t desc,c.id", args...)
 		if e != nil {
@@ -276,9 +291,10 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 			var id, title string
 			var alias any
 			var n int
-			var last, t, preview any
+			var last, t, preview, seq any
+			var media []byte
 			var match int
-			if e = rows.Scan(&id, &title, &alias, &n, &last, &t, &preview, &match); e != nil {
+			if e = rows.Scan(&id, &title, &alias, &n, &last, &t, &preview, &seq, &media, &match); e != nil {
 				return nil, e
 			}
 			if match != 0 && offset > 0 {
@@ -301,6 +317,16 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 				title = id
 			}
 			result = append(result, map[string]any{"key": s.Key(id), "source": s.source, "account": s.slot, "id": id, "title": title, "nickname": alias, "unread": n, "hasGap": false, "lastId": last, "lastTime": t, "preview": preview})
+			// Older messages already contain the attachment type. Never expose the payload to the chat list.
+			if len(media) > 0 {
+				var info struct{ Files []struct{ Kind string } }
+				if json.Unmarshal(media, &info) == nil && len(info.Files) > 0 && info.Files[0].Kind != "" {
+					result[len(result)-1]["previewKind"] = info.Files[0].Kind
+				}
+			}
+			if s.source == "WhatsApp" && in["pairAddresses"] == true {
+				result[len(result)-1]["lastSeq"] = seq
+			}
 			if int64(len(result)) == take {
 				break
 			}
@@ -364,7 +390,15 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 		}
 		sqlText := "select m.chat,m.id,m.seq,m.t,m.body,m.author,m.payload,c.title,n.name from messages m join chats c on c.id=m.chat left join local_names n on n.chat=m.chat where instr(m.folded,?)"
 		args := []any{q}
-		if op == "messages" {
+		displayKey := s.Key(chat)
+		if peer != "" {
+			// Exclude repeated IDs before applying cursors, including a duplicate on a later page.
+			sqlText += ` and m.chat in (?,?) and not exists (
+               select 1 from messages other where other.chat=case when m.chat=? then ? else ? end
+               and other.id=m.id and (other.t,other.seq)>(m.t,m.seq))
+               and not exists (select 1 from revoked r where r.chat in (?,?) and r.id=m.id)`
+			args = append(args, chat, peer, chat, peer, chat, chat, peer)
+		} else if op == "messages" {
 			sqlText += " and m.chat=?"
 			args = append(args, chat)
 		}
@@ -399,6 +433,9 @@ func (s *Store) CallWithNames(op string, in map[string]any, resolve func(string,
 				return nil, e
 			}
 			m := map[string]any{"key": s.Key(chat), "id": id, "time": t, "body": body, "author": author}
+			if peer != "" {
+				m["key"] = displayKey
+			}
 			var extra map[string]any
 			if op == "messages" || resolve != nil {
 				if json.Unmarshal(raw, &extra) != nil {

@@ -168,4 +168,40 @@ func TestOfflineContactNamesForOldHistory(t *testing.T) {
 	if got := client.names(true)(lid.String(), ""); got != "Alice Saved" {
 		t.Errorf("lost saved contact: %s", got)
 	}
+
+	t.Run("paired histories", func(t *testing.T) {
+		lk, pk := client.history.Key(lid.String()), client.history.Key(pn.String())
+		for _, id := range []string{"old", "phone"} {
+			if err := client.history.Put(pn.String(), map[string]any{"id": id, "time": int64(100), "body": id, "author": "Alice"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		paired := call("chats", map[string]any{"pairAddresses": true})
+		keys := map[string]string{}
+		for _, r := range paired {
+			keys[str(r["key"])] = str(r["peerKey"])
+		}
+		if keys[pk] != lk || keys[lk] != pk || keys[client.history.Key(group.String())] != "" || keys[client.history.Key(unknown.String())] != "" {
+			t.Fatal("wrong mapping")
+		}
+		for _, pair := range [][2]string{{lk, pk}, {pk, lk}} {
+			in := map[string]any{"key": pair[0], "peerKey": pair[1], "localOnly": true, "take": 1}
+			for _, id := range []string{"own", "phone", "old"} {
+				page := call("messages", in)
+				if len(page) != 1 || page[0]["id"] != id || page[0]["key"] != pair[0] {
+					t.Fatalf("bad page for %s", id)
+				}
+				in["before"] = page[0]["cursor"]
+			}
+			if len(call("messages", in)) != 0 {
+				t.Fatal("duplicate message across pages")
+			}
+		}
+		if _, err := client.Call("messages", map[string]any{"key": lk, "peerKey": client.history.Key(mappedPN.String())}); err == nil {
+			t.Fatal("unrelated address accepted")
+		}
+		if len(call("messages", map[string]any{"key": lk})) != 2 || len(call("messages", map[string]any{"key": pk})) != 2 {
+			t.Fatal("original history changed")
+		}
+	})
 }

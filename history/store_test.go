@@ -307,3 +307,28 @@ func TestForwardLocalMessages(t *testing.T) {
 		t.Fatal("mixed cursors accepted")
 	}
 }
+
+func TestMediaChatPreviews(t *testing.T) {
+	s, err := Open(t.TempDir(), "slot", "WhatsApp", bytes.Repeat([]byte{9}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for i, tc := range []struct{ body, kind, want string }{
+		{"", "voice", "voice"}, {"", "audio", "audio"}, {" ", "video", "video"}, {"［Фото］", "photo", "photo"},
+		{"Подпись", "photo", ""}, {"Текст", "", ""},
+	} {
+		id := string(rune('a' + i))
+		if err := s.Put(id, M{"id": "last", "time": int64(100), "body": tc.body, "files": []M{{"kind": tc.kind}}, "_proto": "private"}); err != nil {
+			t.Fatal(err)
+		}
+		result, err := s.Call("chats", M{"keys": []any{s.Key(id)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := result.([]M)[0]
+		if str(row["previewKind"]) != tc.want || row["preview"] != tc.body || row["_proto"] != nil {
+			t.Fatalf("bad preview for %s", tc.kind)
+		}
+	}
+}

@@ -38,6 +38,9 @@ type loginFlow struct {
 	start, phone          bool
 	track, passwordTrack  string
 	smsToken, verifyPhone string
+	codePhone             string
+	resendAt              time.Time
+	resendDelay           time.Duration
 	codeLength            int
 	expires, poll         time.Time
 	interval              time.Duration
@@ -694,6 +697,19 @@ func (c *Client) auth(input fields) (any, error) {
 		}
 	case "answer":
 		parameters := object(input["fields"])
+		_, resend := parameters["resend"]
+		if resend {
+			if len(parameters) != 1 || text(parameters["resend"]) != "true" ||
+				c.flow.smsToken == "" || c.flow.codePhone == "" || text(c.state["step"]) != "max-code" {
+				return nil, errors.New("Invalid MAX resend request")
+			}
+			if remaining, known := number(c.state["requestCountLeft"]); known && remaining == 0 {
+				return c.codeFailure("MAX_LIMIT"), nil
+			}
+			if time.Now().Before(c.flow.resendAt) {
+				return c.codeFailure("MAX_WAIT"), nil
+			}
+		}
 		if c.flow.phone || c.flow.passwordTrack != "" {
 			if c.w != nil {
 				select {
@@ -709,12 +725,18 @@ func (c *Client) auth(input fields) (any, error) {
 						c.cancelUnpaired()
 						return phoneFailure("MAX_CONNECT"), nil
 					}
+					if c.flow.smsToken != "" {
+						return c.codeFailure("MAX_CONNECT"), nil
+					}
 					return fields{"source": source, "step": c.state["step"], "error": "MAX_CONNECT", "note": "Соединение с MAX прервано. Проверьте сеть и повторите подтверждение."}, nil
 				}
 			}
 		}
 		if c.flow.verifyPhone != "" {
 			return c.finishVerification(text(parameters["captchaToken"])), nil
+		}
+		if resend {
+			return c.requestCode(c.flow.codePhone, "", true), nil
 		}
 		if c.flow.smsToken != "" {
 			if err := c.answerCode(text(parameters["code"])); err != nil {
@@ -733,6 +755,9 @@ func (c *Client) auth(input fields) (any, error) {
 		}
 		return fields{"source": source, "note": "Сессия удалена локально"}, nil
 	case "poll":
+		if c.flow.smsToken != "" {
+			return c.codeState(), nil
+		}
 	default:
 		return nil, errors.New("Unknown MAX authentication operation")
 	}

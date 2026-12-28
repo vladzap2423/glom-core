@@ -15,6 +15,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+	"github.com/vladzap2423/glom-core/core"
 )
 
 func supportedChat(jid types.JID) bool {
@@ -198,10 +199,16 @@ func (c *Client) storeHistorySync(ctx context.Context, wa webMessageParser, data
 				return err
 			}
 			// A history placeholder can reference an ID without message content.
-			if entry.GetMessage().GetMessage() == nil {
-				continue
+			record := entry.GetMessage()
+			if record.GetMessage() == nil {
+				call := missedCall(record.GetMessageStubType())
+				if call == nil {
+					continue
+				}
+				record = proto.Clone(record).(*waWeb.WebMessageInfo)
+				record.Message = call
 			}
-			message, err := wa.ParseWebMessage(jid, entry.GetMessage())
+			message, err := wa.ParseWebMessage(jid, record)
 			if err == nil {
 				err = c.storeMessage(message, false)
 			}
@@ -260,6 +267,13 @@ func first(values ...string) string {
 }
 
 func plainText(message *waE2E.Message) string {
+	if call := message.GetCallLogMesssage(); call != nil {
+		kind := "AUDIO"
+		if call.GetIsVideo() {
+			kind = "VIDEO"
+		}
+		return core.CallLabel(kind, call.GetCallOutcome().String(), call.GetDurationSecs())
+	}
 	return first(message.GetConversation(), message.GetExtendedTextMessage().GetText(),
 		message.GetImageMessage().GetCaption(), message.GetVideoMessage().GetCaption(),
 		message.GetDocumentMessage().GetCaption(), message.GetContactMessage().GetDisplayName(),
@@ -471,4 +485,16 @@ func (c *Client) recordSent(ctx context.Context, jid types.JID, message *waE2E.M
 		c.stateMu.Unlock()
 	}
 	return map[string]any{"note": "Accepted", "id": resp.ID, "receipt": "accepted"}, nil
+}
+
+func missedCall(stub waWeb.WebMessageInfo_StubType) *waE2E.Message {
+	video := false
+	switch stub {
+	case waWeb.WebMessageInfo_CALL_MISSED_VIDEO, waWeb.WebMessageInfo_CALL_MISSED_GROUP_VIDEO:
+		video = true
+	case waWeb.WebMessageInfo_CALL_MISSED_VOICE, waWeb.WebMessageInfo_CALL_MISSED_GROUP_VOICE:
+	default:
+		return nil
+	}
+	return &waE2E.Message{CallLogMesssage: &waE2E.CallLogMessage{IsVideo: proto.Bool(video), CallOutcome: waE2E.CallLogMessage_MISSED.Enum()}}
 }

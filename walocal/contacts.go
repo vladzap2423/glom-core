@@ -132,3 +132,27 @@ func (c *Client) names(includeAuthors bool) func(string, string) string {
 		return fmt.Sprintf("Участник · %X", sum[:2])
 	}
 }
+
+// Only the linked device's reciprocal mapping is evidence of a shared address.
+func (c *Client) peerAddress(j types.JID) types.JID {
+	c.stateMu.Lock()
+	lids := c.directory.lids
+	c.stateMu.Unlock()
+	if lids == nil || !supportedChat(j) || j.Server == types.GroupServer {
+		return types.EmptyJID
+	}
+	lookup, reverse := lids.GetLIDForPN, lids.GetPNForLID
+	server := types.HiddenUserServer
+	if j.Server == types.HiddenUserServer {
+		lookup, reverse = reverse, lookup
+		server = types.DefaultUserServer
+	}
+	peer, err := lookup(c.ctx, j)
+	if err != nil || peer.Server != server || !supportedChat(peer) {
+		return types.EmptyJID
+	}
+	if back, err := reverse(c.ctx, peer); err != nil || back != j {
+		return types.EmptyJID
+	}
+	return peer
+}

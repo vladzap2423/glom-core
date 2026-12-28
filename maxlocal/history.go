@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/vladzap2423/glom-core/core"
 )
 
 func (c *Client) putChat(chat fields) {
@@ -101,6 +103,16 @@ func (c *Client) messageRow(chat string, m fields, live bool) fields {
 	sender := identifier(m["sender"])
 	author := c.resolveAuthor(sender, sender)
 	body, attachments, forwarded := forwardedContent(m)
+	if strings.TrimSpace(body) == "" {
+		for _, raw := range attachments {
+			a := object(raw)
+			if text(a["_type"]) == "CALL" {
+				ms, _ := number(a["duration"])
+				body = core.CallLabel(text(a["callType"]), text(a["hangupType"]), ms/1000)
+				break
+			}
+		}
+	}
 	files, references := attachmentDetails(attachments)
 	if body == "" {
 		if len(files) == 0 {
