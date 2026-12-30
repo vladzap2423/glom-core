@@ -108,6 +108,22 @@ func TestMAXLookupAndAddWithoutSending(t *testing.T) {
 		t.Fatal(err)
 	}
 	values := rows.([]fields)
+	if _, exposed := values[0]["contactPhone"]; exposed {
+		t.Fatal("unexpected contact data")
+	}
+	early, err := c.Call("chats", fields{"contactDetails": true})
+	if err != nil || early.([]fields)[0]["personal"] != true {
+		t.Fatal("missing local profile", err)
+	}
+	c.mu.Lock()
+	dialog := identifier(99 ^ 88)
+	c.chats[dialog] = fields{"type": "DIALOG", "id": dialog}
+	c.contacts["88"]["phone"] = "12025550100"
+	c.mu.Unlock()
+	detailed, err := c.Call("chats", fields{"contactDetails": true})
+	if err != nil || detailed.([]fields)[0]["contactPhone"] != "12025550100" {
+		t.Fatal("missing peer phone", err)
+	}
 	if len(values) != 1 || values[0]["title"] != "Сестра" || values[0]["lastId"] != nil {
 		t.Fatal(values)
 	}

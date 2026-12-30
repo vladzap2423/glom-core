@@ -258,6 +258,11 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 			c.syncError = true
 			c.stateMu.Unlock()
 		}
+		if err == nil {
+			if stored, e := c.stored(jid, id); e == nil {
+				return map[string]any{"note": "Accepted", "reactions": stored["reactions"]}, nil
+			}
+		}
 		return map[string]any{"note": "Accepted"}, nil
 	case "avatar":
 		return c.avatar(ctx, jid)

@@ -131,15 +131,13 @@ func (c *Client) messageRow(chat string, m fields, live bool) fields {
 			reply = parent
 		}
 	}
-	reactions := []fields{}
-	for _, raw := range list(object(m["reactionInfo"])["counters"]) {
-		reaction := object(raw)
-		if name, count := text(reaction["reaction"]), identifier(reaction["count"]); name != "" && count != "" {
-			reactions = append(reactions, fields{"emoji": name, "count": reaction["count"]})
-		}
-	}
+	info := object(m["reactionInfo"])
+	reactions := reactionRows(info)
 	msg := fields{"id": id, "time": stamp, "author": author, "_sender": sender, "body": body, "files": files,
 		"reply": reply, "reactions": reactions, "_attachments": references}
+	if mine := reactionName(info["yourReaction"]); mine != "" {
+		msg["_myReaction"] = mine
+	}
 	if forwarded {
 		msg["forwarded"] = true
 	}

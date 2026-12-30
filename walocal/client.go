@@ -151,6 +151,7 @@ func (c *Client) newDevice(ctx context.Context) error {
 
 func (c *Client) bindDevice(device *store.Device) {
 	wa := whatsmeow.NewClient(device, nil)
+	configureRegistration(wa)
 	wa.BackgroundEventCtx, c.deviceStop = context.WithCancel(c.ctx)
 	// Only linked devices can recover without a new pairing challenge.
 	wa.InitialAutoReconnect = !device.GetJID().IsEmpty()

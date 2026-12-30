@@ -29,7 +29,32 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 			}
 		}
 		return c.history.Outbox(op, input)
-	case "changes", "chats", "draft", "saveDraft", "setLocalName":
+	case "chats":
+		result, err := c.history.Call(op, input)
+		if err == nil && flag(input["contactDetails"]) && c.mu.TryLock() {
+			defer c.mu.Unlock()
+			rows, _ := result.([]map[string]any)
+			for _, row := range rows {
+				chat := c.chats[text(row["id"])]
+				peer := c.dialogPeer(chat)
+				// Locally opened dialogs can precede the MAX chat snapshot.
+				// Recover only known peers, never override an explicit group.
+				if chat == nil {
+					candidate := c.dialogPeer(fields{"type": "DIALOG", "id": row["id"]})
+					if candidate != "" && candidate != "0" && c.contacts[candidate] != nil {
+						peer = candidate
+					}
+				}
+				row["personal"] = peer != ""
+				if peer != "" {
+					if phone := identifier(c.contacts[peer]["phone"]); phone != "" && phone != "0" {
+						row["contactPhone"] = phone
+					}
+				}
+			}
+		}
+		return result, err
+	case "changes", "draft", "saveDraft", "setLocalName":
 		return c.history.Call(op, input)
 	}
 	// Never queue a local read behind a network round trip. The loop
@@ -143,8 +168,14 @@ func (c *Client) Call(op string, input map[string]any) (any, error) {
 		if strings.TrimSpace(emoji) == "" || len(emoji) > 24 {
 			return nil, errors.New("Invalid reaction")
 		}
-		_, err = c.w.invoke(c.ctx, 178, fields{"chatId": cid, "messageId": mid, "reaction": fields{"reactionType": "EMOJI", "id": emoji}})
-		return fields{"note": "MAX принял команду"}, err
+		result, err := c.w.invoke(c.ctx, 178, fields{"chatId": cid, "messageId": mid, "reaction": fields{"reactionType": "EMOJI", "id": emoji}})
+		if err != nil {
+			return nil, err
+		}
+		if result["error"] != nil && result["error"] != "" {
+			return nil, errors.New("MAX_REACTION_REJECTED")
+		}
+		return c.saveReaction(identifier(cid), identifier(mid), emoji, result)
 	case "command":
 		return c.command(cid, object(input["request"]))
 	case "upload":

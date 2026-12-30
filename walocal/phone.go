@@ -187,7 +187,8 @@ func (c *Client) consumePhone(ctx context.Context, items <-chan whatsmeow.QRChan
 			}
 			timeout, cancel := context.WithTimeout(ctx, 20*time.Second)
 			var err error
-			code, err = request(timeout, number, !issued, whatsmeow.PairClientChrome, "Chrome (Mac OS)")
+			kind, display := pairingDisplay()
+			code, err = request(timeout, number, !issued, kind, display)
 			cancel()
 			issued = true
 			if err != nil {
